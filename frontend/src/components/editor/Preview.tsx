@@ -51,7 +51,7 @@ export default function Preview() {
         drawScene(sctx, src)
         if (vertical) { const s = sentAt(src).spk; const cw = SCENE_H * 9 / 16; const cx = Math.min(SCENE_W - cw, Math.max(0, (s === 'M' ? 390 : 560) - cw / 2)); ctx.drawImage(scene.current!, cx, 0, cw, SCENE_H, 0, 0, W, H) }
         else ctx.drawImage(scene.current!, 0, 0, W, H)
-      } else { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#1E222A'); g.addColorStop(1, '#101217'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H) }
+      } else { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#1C1C21'); g.addColorStop(1, '#0C0C0F'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H) }
       if (st.tl.cap.on || vertical) drawCaption(ctx, W, H, src, r, vertical ? 'bold' : st.tl.cap.style, vertical, !vertical ? st.tl.cap.edits[sentAt(src).i] : undefined)
       const sp = sentAt(src).spk; setSpk(p => p === sp ? p : sp)
     }
@@ -71,11 +71,11 @@ export default function Preview() {
   return (
     <div ref={stage} className="relative flex-1 min-h-0 grid place-items-center">
       {proxy && <video ref={video} src={mediaUrl(proxy)} preload="auto" playsInline crossOrigin="anonymous" className="hidden" />}
-      <motion.div layout transition={{ type: 'spring', stiffness: 260, damping: 30 }} className="relative rounded-xl overflow-hidden bg-black shadow-[0_30px_80px_-30px_rgba(0,0,0,.9)] ring-1 ring-white/5" style={{ width: box.w, height: box.h }}>
+      <motion.div layout transition={{ type: 'spring', stiffness: 260, damping: 30 }} className="relative rounded-lg overflow-hidden bg-black ring-1 ring-ink-700" style={{ width: box.w, height: box.h }}>
         <canvas ref={canvas} className="block w-full h-full" />
         <div className="absolute top-2.5 left-2.5 flex gap-1.5">
-          <span className="rounded-md bg-black/55 backdrop-blur px-2 py-0.5 text-[11px] font-semibold text-white/90">{vertical ? 'Short, reframed 9:16' : proxy ? 'Proxy 540p' : 'Sample preview'}</span>
-          <AnimatePresence mode="wait"><motion.span key={spk} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} className="rounded-md bg-black/55 backdrop-blur px-2 py-0.5 text-[11px] font-semibold" style={{ color: sp.color }}>{sp.name}</motion.span></AnimatePresence>
+          <span className="rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] font-medium text-white/90">{vertical ? 'Short, reframed 9:16' : proxy ? 'Proxy 540p' : 'Sample preview'}</span>
+          <AnimatePresence mode="wait"><motion.span key={spk} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} className="rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] font-medium" style={{ color: sp.color }}>{sp.name}</motion.span></AnimatePresence>
         </div>
         {buffering && <span className="absolute inset-0 grid place-items-center pointer-events-none"><span className="w-8 h-8 rounded-full border-2 border-white/70 border-r-transparent animate-spin" /></span>}
       </motion.div>

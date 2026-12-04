@@ -49,7 +49,7 @@ function Playhead({ pxs, scroller }: { pxs: number; scroller: React.RefObject<HT
 function Timecode() {
   const t = usePlayback(s => s.t); const rate = usePlayback(s => s.rate)
   const dur = useEditor(s => seqDur(s.ranges()))
-  return <span className="text-[13px] text-fog-300 w-[150px]"><b className="text-fog-100 font-semibold">{fmt(t)}</b> / {fmt(dur)}{rate !== 1 && <span className="ml-1.5 text-amber-300 font-semibold">{rate}×</span>}</span>
+  return <span className="text-[13px] text-fog-300 w-[150px]"><b className="text-fog-100 font-semibold">{fmt(t)}</b> / {fmt(dur)}{rate !== 1 && <span className="ml-1.5 text-accent-300 font-semibold">{rate}×</span>}</span>
 }
 
 type Menu = { x: number; y: number; idx: number } | null
@@ -228,35 +228,35 @@ export default function Timeline() {
   const pop = seamPop ? { g: gapBefore(tl, seamPop.idx), by: clips[seamPop.idx]?.leftBy } : null
 
   return (
-    <section aria-label="Timeline" className="border-t border-ink-700 bg-ink-850 flex flex-col select-none relative">
-      <div className="flex items-center gap-1.5 px-3 py-2 border-b border-ink-700 flex-wrap">
+    <section aria-label="Timeline" className="border-t border-ink-700 bg-ink-900 flex flex-col select-none relative">
+      <div className="flex items-center gap-1 px-3 py-1.5 border-b border-ink-700 flex-wrap">
         <IconButton label="Back to start (Home)" onClick={() => setT(0)}><SkipBack size={16} /></IconButton>
-        <motion.button whileTap={{ scale: .9 }} onClick={() => setPlaying(!playing)} aria-label={playing ? 'Pause' : 'Play'} className="w-9 h-9 rounded-full bg-fog-100 text-ink-900 grid place-items-center hover:bg-white">
-          {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
+        <motion.button whileTap={{ scale: .9 }} onClick={() => setPlaying(!playing)} aria-label={playing ? 'Pause' : 'Play'} className="w-8 h-8 rounded-full bg-fog-100 text-ink-950 grid place-items-center hover:bg-white">
+          {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" className="ml-0.5" />}
         </motion.button>
         <Timecode />
         <span className="w-px h-6 bg-ink-700 mx-1" />
-        <select value={seq} onChange={e => { setSeq(e.target.value); setT(0); setZoom(0) }} aria-label="Sequence" className="h-8 max-w-[240px] rounded-lg bg-ink-800 border border-ink-600 px-2 text-[13px] font-semibold">
+        <select value={seq} onChange={e => { setSeq(e.target.value); setT(0); setZoom(0) }} aria-label="Sequence" className="h-8 max-w-[240px] rounded-md bg-ink-850 border border-ink-600 px-2 text-[13px] outline-none focus:border-accent-400">
           <option value="main">Main edit, 16:9</option>
           {tl.shorts.map((s, i) => <option key={s.id} value={s.id}>Short {i + 1}: {s.title}</option>)}
         </select>
         <IconButton label="Split at playhead (S)" disabled={isShort} onClick={split}><Scissors size={16} /></IconButton>
         <IconButton label="Delete selection or marked range (Delete)" disabled={isShort || (!sel && !mk)} onClick={del}><Trash2 size={16} /></IconButton>
         <IconButton label="Add marker (M)" disabled={isShort} onClick={addMarker}><Bookmark size={16} /></IconButton>
-        <IconButton label={snap ? 'Snapping on: trims stick to word edges (hold Alt to bypass)' : 'Snapping off'} onClick={() => setSnap(s => !s)} className={snap ? 'text-amber-300' : ''}><Magnet size={16} /></IconButton>
-        <IconButton label={loop ? 'Loop on: plays the marked range or selected clip again' : 'Loop off'} onClick={() => setLoop(!loop)} className={loop ? 'text-amber-300' : ''}><Repeat size={16} /></IconButton>
-        <span className="hidden lg:inline text-[12.5px] text-fog-400 ml-2 truncate max-w-[46ch]">{info}</span>
+        <IconButton label={snap ? 'Snapping on: trims stick to word edges (hold Alt to bypass)' : 'Snapping off'} onClick={() => setSnap(s => !s)} className={snap ? 'text-accent-300' : ''}><Magnet size={16} /></IconButton>
+        <IconButton label={loop ? 'Loop on: plays the marked range or selected clip again' : 'Loop off'} onClick={() => setLoop(!loop)} className={loop ? 'text-accent-300' : ''}><Repeat size={16} /></IconButton>
+        <span className="hidden lg:inline text-[12px] text-fog-500 ml-2 truncate max-w-[46ch]">{info}</span>
         <div className="ml-auto flex items-center gap-1.5">
           <IconButton label="Zoom out" onClick={() => setZoom(z => Math.max(0, z - 20))}><Minus size={15} /></IconButton>
-          <input type="range" min={0} max={100} value={zoom} onChange={e => setZoom(+e.target.value)} aria-label="Zoom" className="w-24 accent-fog-100" />
+          <input type="range" min={0} max={100} value={zoom} onChange={e => setZoom(+e.target.value)} aria-label="Zoom" className="w-24 accent-[#8E80FF]" />
           <IconButton label="Zoom in (Ctrl/⌘ + scroll)" onClick={() => setZoom(z => Math.min(100, z + 20))}><Plus size={15} /></IconButton>
         </div>
       </div>
 
       <div className="grid grid-cols-[80px_minmax(0,1fr)] relative">
-        <div className="border-r border-ink-700 text-[12px] text-fog-400">
+        <div className="border-r border-ink-700 text-[11.5px] font-medium text-fog-500 bg-ink-900">
           <div style={{ height: RULER }} className="border-b border-ink-700" />
-          {TRACKS.map(t => <div key={t.id} style={{ height: t.h }} className="flex items-center pl-3 border-b border-ink-750">{t.label}</div>)}
+          {TRACKS.map(t => <div key={t.id} style={{ height: t.h }} className="flex items-center pl-3 border-b border-ink-700/60">{t.label}</div>)}
         </div>
         <div ref={scroller} className="overflow-x-auto overflow-y-hidden relative" onPointerDown={onDown} onPointerMove={onMove} onPointerLeave={() => setSkim(null)} onContextMenu={onContext} style={{ touchAction: 'pan-y' }}>
           <div className="relative" style={{ width: innerW, height: RULER + TRACKS.reduce((a, t) => a + t.h, 0) }}>
@@ -269,20 +269,20 @@ export default function Timeline() {
             </div>
             {mk && <div className="absolute z-10 pointer-events-none bg-sky-400/10 border-x-2 border-sky-400" style={{ left: mk.a * k, width: (mk.b - mk.a) * k, top: 0, bottom: 0 }}><div className="h-[6px] bg-sky-400/70" /></div>}
 
-            <div className="relative border-b border-ink-750 bg-ink-900/40" style={{ height: 34 }}>
+            <div className="relative border-b border-ink-700/60 bg-transparent" style={{ height: 34 }}>
               <AnimatePresence>
                 {!isShort && tl.broll.map(b => {
                   const a = srcToTl(ranges, b.anchor); const asset = BROLL.find(x => x.id === b.asset)
                   return (
                     <motion.div key={b.id} data-broll={b.id} layout transition={spring} initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: .8 }}
-                      className={clsx('absolute top-1 bottom-1 rounded-md px-2 text-[11px] font-semibold flex items-center truncate cursor-grab active:cursor-grabbing bg-gradient-to-b from-[#B07A3E] to-[#8C5F2E] text-white', sel?.kind === 'broll' && sel.id === b.id && 'ring-2 ring-white')}
+                      className={clsx('absolute top-1 bottom-1 rounded px-2 text-[11px] font-medium flex items-center truncate cursor-grab active:cursor-grabbing bg-ink-600 border border-ink-500 text-fog-100', sel?.kind === 'broll' && sel.id === b.id && 'ring-2 ring-white')}
                       style={{ left: a * k, width: b.dur * k }}>{asset?.name ?? 'B-roll'}</motion.div>
                   )
                 })}
               </AnimatePresence>
             </div>
 
-            <div className="relative border-b border-ink-750 bg-ink-900/40" style={{ height: 60 }}>
+            <div className="relative border-b border-ink-700/60 bg-transparent" style={{ height: 60 }}>
               {!ranges.length && <div className="absolute left-3 top-5 text-[13px] text-fog-400">Everything is cut. Undo, or restore words in the transcript.</div>}
               <AnimatePresence initial={false}>
                 {clips.map(c => {
@@ -292,13 +292,13 @@ export default function Timeline() {
                   return (
                     <motion.div key={c.iv.s} data-clip={c.idx} layout={!drag} transition={spring}
                       initial={{ opacity: 0, scaleY: .6 }} animate={{ opacity: 1, scaleY: 1 }} exit={{ opacity: 0, scaleY: .3, transition: { duration: .25 } }}
-                      className={clsx('group absolute top-1 bottom-1 rounded-lg overflow-hidden cursor-pointer text-white', isSelected(c.iv) && !isShort ? 'ring-2 ring-white shadow-[0_0_0_4px_rgba(238,240,245,.15)]' : 'ring-1 ring-white/10')}
-                      style={{ left: left * k, width: Math.max(w * k, 2), background: `linear-gradient(180deg, ${color}cc, ${color}77)` }}>
-                      <span className="absolute inset-x-2 top-1.5 text-[11.5px] font-semibold truncate pointer-events-none [text-shadow:0_1px_2px_rgba(0,0,0,.6)]">{c.words || 'Room tone'}</span>
+                      className={clsx('group absolute top-1 bottom-1 rounded-md overflow-hidden cursor-pointer text-white', isSelected(c.iv) && !isShort ? 'ring-2 ring-fog-100' : 'ring-1 ring-inset ring-white/10')}
+                      style={{ left: left * k, width: Math.max(w * k, 2), background: `linear-gradient(180deg, ${color}55, ${color}30)`, boxShadow: `inset 0 2px 0 ${color}` }}>
+                      <span className="absolute inset-x-2 top-2 text-[11.5px] font-medium truncate pointer-events-none">{c.words || 'Room tone'}</span>
                       {w * k > 60 && <span className="absolute left-2 bottom-1.5 text-[10.5px] opacity-80 pointer-events-none">{secs(w)}</span>}
                       {!isShort && w * k > 24 && <>
-                        <span data-handle="l" className="absolute left-0 inset-y-0 w-2.5 cursor-ew-resize group-hover:bg-white/35 transition" />
-                        <span data-handle="r" className="absolute right-0 inset-y-0 w-2.5 cursor-ew-resize group-hover:bg-white/35 transition" />
+                        <span data-handle="l" className="absolute left-0 inset-y-0 w-2.5 cursor-ew-resize group-hover:bg-white/25 transition" />
+                        <span data-handle="r" className="absolute right-0 inset-y-0 w-2.5 cursor-ew-resize group-hover:bg-white/25 transition" />
                       </>}
                     </motion.div>
                   )
@@ -307,25 +307,25 @@ export default function Timeline() {
               {!isShort && clips.map(c => c.idx > 0 && c.leftBy && !c.leftBy.split ? (
                 <motion.button key={'seam' + c.iv.s} data-seam={c.idx} layout={!drag} transition={spring} title={`Cut by ${runLabel(c.leftBy.runId)}. Click to see what was removed.`}
                   initial={{ scaleY: 0 }} animate={{ scaleY: 1, opacity: hlRun && c.leftBy.runId !== hlRun ? .35 : 1 }} whileHover={{ scaleX: 2.2 }}
-                  className={clsx('absolute -top-0.5 -bottom-0.5 z-10 rounded-full', c.leftBy.author === 'agent' ? 'bg-amber-400' : 'bg-sky-400', hlRun && c.leftBy.runId === hlRun ? 'w-[5px] -ml-[2.5px] shadow-glow animate-pulse' : 'w-[4px] -ml-[2px]')}
+                  className={clsx('absolute -top-0.5 -bottom-0.5 z-10 rounded-full', c.leftBy.author === 'agent' ? 'bg-accent-400' : 'bg-sky-400', hlRun && c.leftBy.runId === hlRun ? 'w-[5px] -ml-[2.5px] shadow-glow animate-pulse' : 'w-[4px] -ml-[2px]')}
                   style={{ left: c.left * k }} />
               ) : null)}
               <AnimatePresence>
                 {pend.map((x, i) => { const a = srcToTl(ranges, x.s), b = srcToTl(ranges, x.e); if (b <= a) return null
-                  return <motion.div key={'p' + x.s} initial={{ opacity: 0, scaleY: 0 }} animate={{ opacity: 1, scaleY: 1 }} exit={{ opacity: 0 }} transition={{ delay: Math.min(i * 0.03, .6) }} className="absolute top-0 bottom-0 z-10 hatch rounded border border-amber-400 pointer-events-none" style={{ left: a * k, width: Math.max((b - a) * k, 3) }} /> })}
+                  return <motion.div key={'p' + x.s} initial={{ opacity: 0, scaleY: 0 }} animate={{ opacity: 1, scaleY: 1 }} exit={{ opacity: 0 }} transition={{ delay: Math.min(i * 0.03, .6) }} className="absolute top-0 bottom-0 z-10 hatch rounded border border-accent-400 pointer-events-none" style={{ left: a * k, width: Math.max((b - a) * k, 3) }} /> })}
               </AnimatePresence>
-              {drag?.snapAt != null && <div className="absolute -top-2 -bottom-[120px] z-30 w-px bg-amber-300 pointer-events-none shadow-[0_0_8px_#F7BE4A]" style={{ left: (clips[drag.idx].left + (drag.snapAt - clips[drag.idx].iv.s)) * k }} />}
+              {drag?.snapAt != null && <div className="absolute -top-2 -bottom-[120px] z-30 w-px bg-accent-300 pointer-events-none shadow-[0_0_8px_#8E80FF]" style={{ left: (clips[drag.idx].left + (drag.snapAt - clips[drag.idx].iv.s)) * k }} />}
             </div>
 
-            <div className="relative border-b border-ink-750 bg-ink-900/40" style={{ height: 46 }}>
+            <div className="relative border-b border-ink-700/60 bg-transparent" style={{ height: 46 }}>
               <AnimatePresence initial={false}>
                 {clips.map(c => { const d = drag && drag.idx === c.idx ? drag : null; const left = d ? c.left + (d.s - c.iv.s) : c.left; const w = d ? d.e - d.s : c.d
-                  return <motion.div key={c.iv.s} layout={!drag} transition={spring} exit={{ opacity: 0 }} className="absolute top-1 bottom-1 rounded-md overflow-hidden bg-[#1F4D41] ring-1 ring-white/5" style={{ left: left * k, width: Math.max(w * k, 2) }}><Wave s={d ? d.s : c.iv.s} e={d ? d.e : c.iv.e} w={Math.max(w * k, 2)} /></motion.div> })}
+                  return <motion.div key={c.iv.s} layout={!drag} transition={spring} exit={{ opacity: 0 }} className="absolute top-1 bottom-1 rounded overflow-hidden bg-[#10261F] ring-1 ring-inset ring-white/5" style={{ left: left * k, width: Math.max(w * k, 2) }}><Wave s={d ? d.s : c.iv.s} e={d ? d.e : c.iv.e} w={Math.max(w * k, 2)} /></motion.div> })}
               </AnimatePresence>
             </div>
-            <div className="relative border-b border-ink-750 bg-ink-900/40" style={{ height: 30 }}>
+            <div className="relative border-b border-ink-700/60 bg-transparent" style={{ height: 30 }}>
               <AnimatePresence initial={false}>
-                {captions.map(c => <motion.div key={c.i} layout transition={spring} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} title={c.text} className="absolute top-1 bottom-1 rounded-md bg-lilac-500/70 text-white text-[10.5px] font-semibold px-1.5 flex items-center overflow-hidden whitespace-nowrap" style={{ left: c.a * k, width: Math.max((c.b - c.a) * k, 3) }}>{c.text}</motion.div>)}
+                {captions.map(c => <motion.div key={c.i} layout transition={spring} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} title={c.text} className="absolute top-1 bottom-1 rounded bg-ink-700 border border-ink-600 text-fog-200 text-[10.5px] px-1.5 flex items-center overflow-hidden whitespace-nowrap" style={{ left: c.a * k, width: Math.max((c.b - c.a) * k, 3) }}>{c.text}</motion.div>)}
               </AnimatePresence>
             </div>
             <Playhead pxs={pxs} scroller={scroller} />
@@ -335,7 +335,7 @@ export default function Timeline() {
         <AnimatePresence>
           {menu && menuIv && (
             <motion.div key="menu" initial={{ opacity: 0, scale: .95, y: -4 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .95 }} transition={{ duration: .12 }}
-              className="fixed z-[60] w-60 rounded-xl border border-ink-600 bg-ink-800/95 backdrop-blur p-1.5 shadow-lift text-[13px]" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()}>
+              className="fixed z-[60] w-60 rounded-lg border border-ink-600 bg-ink-800 p-1 shadow-lift text-[13px]" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()}>
               {[
                 { l: 'Play this clip', k: '', f: () => { setT(srcToTl(tl.v1, menuIv.s)); setPlaying(true) } },
                 { l: 'Split at playhead', k: 'S', f: split },
@@ -346,27 +346,27 @@ export default function Timeline() {
                 { l: 'Mark this clip as a range', k: 'I / O', f: () => { const a = srcToTl(tl.v1, menuIv.s); setMarks({ in: a, out: a + menuIv.e - menuIv.s }) } },
                 { l: 'Add marker at playhead', k: 'M', f: addMarker },
               ].map(it => (
-                <button key={it.l} disabled={it.off} onClick={() => { setMenu(null); it.f() }} className="w-full flex items-center justify-between px-2.5 h-8 rounded-lg hover:bg-ink-700 disabled:opacity-35 disabled:hover:bg-transparent text-left">{it.l}{it.k && <Kbd>{it.k}</Kbd>}</button>
+                <button key={it.l} disabled={it.off} onClick={() => { setMenu(null); it.f() }} className="w-full flex items-center justify-between px-2.5 h-8 rounded-md hover:bg-ink-700 disabled:opacity-35 disabled:hover:bg-transparent text-left">{it.l}{it.k && <Kbd>{it.k}</Kbd>}</button>
               ))}
             </motion.div>
           )}
           {pop?.g && seamPop && (
             <motion.div key="seam" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} onPointerDown={e => e.stopPropagation()}
-              className="absolute z-40 w-72 rounded-xl border border-ink-600 bg-ink-800/95 backdrop-blur p-3.5 shadow-lift" style={{ left: Math.max(90, Math.min(80 + seamPop.x - (scroller.current?.scrollLeft ?? 0) - 140, width - 220)), bottom: 150 }}>
-              <div className="text-[12px] font-semibold" style={{ color: pop.by?.author === 'agent' ? '#F7BE4A' : '#7CC4FF' }}>Removed by {runLabel(pop.by?.runId ?? null)}</div>
+              className="absolute z-40 w-72 rounded-lg border border-ink-600 bg-ink-800 p-3.5 shadow-lift" style={{ left: Math.max(90, Math.min(80 + seamPop.x - (scroller.current?.scrollLeft ?? 0) - 140, width - 220)), bottom: 150 }}>
+              <div className="text-[12px] font-semibold" style={{ color: pop.by?.author === 'agent' ? '#8E80FF' : '#56CFE8' }}>Removed by {runLabel(pop.by?.runId ?? null)}</div>
               <div className="mt-1 text-[14px] leading-snug">“{snippet(pop.g.s, pop.g.e)}”</div>
               <div className="text-[12px] text-fog-400 mt-0.5">{secs(pop.g.e - pop.g.s)} from {fmt(pop.g.s)} in the source</div>
               <div className="mt-3 flex gap-2">
-                <button onClick={() => restoreGap(seamPop.idx)} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-fog-100 text-ink-900 text-[13px] font-semibold"><RotateCcw size={14} />Restore</button>
-                <button onClick={() => { setT(Math.max(0, clips[seamPop.idx].left - 2000)); setPlaying(true); setSeamPop(null) }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-ink-700 text-[13px] font-semibold"><Wind size={14} />Play across the cut</button>
+                <button onClick={() => restoreGap(seamPop.idx)} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-accent-500 hover:bg-accent-400 text-white text-[13px] font-medium"><RotateCcw size={14} />Restore</button>
+                <button onClick={() => { setT(Math.max(0, clips[seamPop.idx].left - 2000)); setPlaying(true); setSeamPop(null) }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-ink-700 hover:bg-ink-600 text-[13px] font-medium"><Wind size={14} />Play across the cut</button>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
       </div>
-      <div className="hidden lg:flex gap-4 px-3 py-1.5 border-t border-ink-750 text-[11.5px] text-fog-500 flex-wrap">
+      <div className="hidden lg:flex gap-4 px-3 py-1.5 border-t border-ink-700 text-[11.5px] text-fog-500 flex-wrap">
         <span><Kbd>Space</Kbd> play</span><span><Kbd>J</Kbd><Kbd>K</Kbd><Kbd>L</Kbd> shuttle</span><span><Kbd>S</Kbd> split</span><span><Kbd>I</Kbd><Kbd>O</Kbd> mark range</span><span><Kbd>M</Kbd> marker</span><span><Kbd>⌘Z</Kbd> undo</span><span><Kbd>⌘K</Kbd> commands</span>
-        <span className="ml-auto">Right-click a clip for more. Click an amber or blue seam to see or restore what was cut.</span>
+        <span className="ml-auto">Right-click a clip for more. Click a violet (AI) or cyan (you) seam to see or restore a cut.</span>
       </div>
     </section>
   )

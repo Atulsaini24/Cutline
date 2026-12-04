@@ -1,7 +1,7 @@
 // Turns raw word timings into sentences, filler labels and repeated-take labels.
 import type { MediaIndex, RawIndex, Sentence, Speaker, Word } from './types'
 
-const PALETTE = ['#7CC4FF', '#5FD3A1', '#F7A6C9', '#C7A6FF', '#FFB86B', '#8FE3E8']
+const PALETTE = ['#E9B872', '#6FD3A5', '#F2A3C6', '#FF9F80', '#C9C9D1', '#B5D96B']
 const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9']/g, '')
 const FILLERS = new Set(['um', 'uh', 'erm', 'er', 'ah', 'hmm', 'mm'])
 

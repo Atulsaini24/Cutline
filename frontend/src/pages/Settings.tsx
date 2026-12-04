@@ -6,36 +6,28 @@ import clsx from 'clsx'
 import { Check, ChevronDown, Copy, Cpu, ExternalLink, KeyRound, Mic, Sparkles, X } from 'lucide-react'
 import { useSession, transcribeLabel } from '../lib/session'
 import { req } from '../lib/api'
-import { Button, Modal } from '../components/ui'
-import { Reveal } from '../components/fx'
+import { Button, Modal, Segmented } from '../components/ui'
 import { AppShell } from '../components/site'
 
 function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
-    <button role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} className={clsx('relative w-11 h-6 rounded-full transition-colors shrink-0', on ? 'bg-jade-500' : 'bg-ink-600')}>
-      <motion.span layout transition={{ type: 'spring', stiffness: 600, damping: 35 }} className="absolute top-0.5 w-5 h-5 rounded-full bg-white shadow" style={{ left: on ? 22 : 2 }} />
+    <button role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} className={clsx('relative w-11 h-6 rounded-full transition-colors shrink-0', on ? 'bg-accent-500' : 'bg-ink-600')}>
+      <span className="absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-[left] duration-150" style={{ left: on ? 22 : 2 }} />
     </button>
   )
 }
 function Row({ t, d, children }: { t: ReactNode; d: ReactNode; children?: ReactNode }) {
-  return <div className="flex flex-col sm:flex-row sm:items-center gap-3 py-4 border-t border-ink-750 first:border-t-0"><div className="flex-1 min-w-0"><div className="font-semibold text-[14.5px]">{t}</div><div className="text-[13px] text-fog-400 mt-0.5 max-w-[60ch]">{d}</div></div>{children}</div>
+  return <div className="flex flex-col sm:flex-row sm:items-center gap-3 py-4 border-t border-ink-700 first:border-t-0"><div className="flex-1 min-w-0"><div className="font-medium text-[14px]">{t}</div><div className="text-[13px] text-fog-400 mt-0.5 max-w-[60ch]">{d}</div></div>{children}</div>
 }
-function Seg<T extends string>({ value, options, onChange, id }: { value: T; options: [T, string][]; onChange: (v: T) => void; id: string }) {
-  return (
-    <div className="relative flex rounded-xl bg-ink-800 p-1 self-start sm:self-auto" role="radiogroup">
-      {options.map(([k, l]) => (
-        <button key={k} role="radio" aria-checked={value === k} onClick={() => onChange(k)} className={clsx('relative px-3 h-8 text-[13px] font-semibold z-10', value === k ? 'text-ink-900' : 'text-fog-300')}>
-          {value === k && <motion.span layoutId={id} className="absolute inset-0 -z-10 rounded-lg bg-fog-100" transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}{l}
-        </button>
-      ))}
-    </div>
-  )
+function Seg<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void; id: string }) {
+  return <div className="self-start sm:self-auto"><Segmented value={value} onChange={onChange} options={options.map(([id, label]) => ({ id, label }))} /></div>
 }
 function Card({ title, sub, children, i }: { title: string; sub?: ReactNode; children: ReactNode; i: number }) {
-  return <Reveal delay={i * 0.05} y={24}><section className="rounded-3xl border border-ink-700 bg-ink-850 p-6"><h2 className="font-display text-[20px] font-semibold tracking-tight">{title}</h2>{sub && <p className="text-[13px] text-fog-400 mt-1 max-w-[70ch]">{sub}</p>}<div className="mt-2">{children}</div></section></Reveal>
+  void i
+  return <section className="rounded-xl border border-ink-700 bg-ink-900"><div className="px-6 pt-5"><h2 className="text-[16px] font-semibold">{title}</h2>{sub && <p className="text-[13px] text-fog-400 mt-1 max-w-[70ch]">{sub}</p>}</div><div className="px-6 pb-2 mt-2">{children}</div></section>
 }
 const Field = ({ label, ...p }: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) => (
-  <label className="grid gap-1 text-[12.5px] text-fog-400">{label}<input {...p} className={clsx('h-10 rounded-xl bg-ink-800 border border-ink-600 px-3 text-[14px] text-fog-100 outline-none focus:border-sky-400 disabled:opacity-60', p.className)} /></label>
+  <label className="grid gap-1.5 text-[12.5px] font-medium text-fog-400">{label}<input {...p} className={clsx('input disabled:opacity-60', p.className)} /></label>
 )
 
 /* ---------------- free AI setup guide ---------------- */
@@ -55,7 +47,7 @@ type GuideId = keyof typeof GUIDES
 function CopyLine({ text }: { text: string }) {
   const [done, setDone] = useState(false)
   return (
-    <div className="mt-3 flex items-center gap-2 rounded-xl bg-ink-950 border border-ink-700 pl-3.5 pr-1.5 py-1.5 font-mono text-[13px]">
+    <div className="mt-3 flex items-center gap-2 rounded-lg bg-ink-950 border border-ink-700 pl-3.5 pr-1.5 py-1.5 font-mono text-[13px]">
       <code className="flex-1 overflow-x-auto whitespace-nowrap text-jade-400">{text}</code>
       <button onClick={() => { navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }).catch(() => toast('Copy it by hand')) }}
         className="h-8 px-2.5 rounded-lg bg-ink-800 hover:bg-ink-700 text-fog-200 inline-flex items-center gap-1.5 font-sans text-[12px] font-semibold" aria-label="Copy">
@@ -96,20 +88,20 @@ function AiCard({ i }: { i: number }) {
       </AnimatePresence>
       <Row t={<span className="flex items-center gap-2">Transcription <Status on={sttOn} /></span>}
         d={!serverUp ? 'Needs the server.' : sttOn ? `${transcribeLabel(ai!.transcribe.id)}${ai!.transcribe.model ? ` (${ai!.transcribe.model})` : ''}. Fillers, retakes and captions work on every upload.` : `Speech segments only, so filler, retake and caption features can’t see words.${local === false ? ' Add a free Groq key, or install local Whisper.' : ''}`} />
-      <div className="border-t border-ink-750 pt-4">
-        <button onClick={() => setOpen(o => !o)} className="flex items-center gap-2 text-[14px] font-semibold text-amber-300 hover:text-amber-200" aria-expanded={open}>
+      <div className="border-t border-ink-700 py-4">
+        <button onClick={() => setOpen(o => !o)} className="flex items-center gap-2 text-[14px] font-semibold text-accent-300 hover:text-accent-200" aria-expanded={open}>
           <KeyRound size={15} />Set up free AI<motion.span animate={{ rotate: open ? 180 : 0 }}><ChevronDown size={15} /></motion.span>
         </button>
         <AnimatePresence initial={false}>{open && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
             <div className="mt-4 grid sm:grid-cols-3 gap-2" role="tablist">
               {(Object.keys(GUIDES) as GuideId[]).map(k => { const G = GUIDES[k]; return (
-                <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={clsx('text-left rounded-2xl border p-3 transition', tab === k ? 'border-amber-400/60 bg-amber-400/10' : 'border-ink-700 bg-ink-800 hover:border-ink-600')}>
-                  <G.icon size={17} className={tab === k ? 'text-amber-300' : 'text-fog-400'} />
+                <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={clsx('text-left rounded-lg border p-3 transition-colors', tab === k ? 'border-accent-400/60 bg-accent-400/10' : 'border-ink-700 bg-ink-850 hover:border-ink-600')}>
+                  <G.icon size={17} className={tab === k ? 'text-accent-300' : 'text-fog-400'} />
                   <div className="mt-1.5 font-semibold text-[14px]">{G.name}</div><div className="text-[12px] text-fog-400">{G.tag}</div>
                 </button>) })}
             </div>
-            <motion.div key={tab} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="mt-4 rounded-2xl bg-ink-800 p-4">
+            <motion.div key={tab} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="mt-4 rounded-lg bg-ink-850 border border-ink-700 p-4">
               <p className="text-[13px] text-fog-300">{g.why}</p>
               <ol className="mt-3 grid gap-1.5 text-[13.5px] list-decimal pl-5 marker:text-fog-500">{g.steps.map(s => <li key={s}>{s}</li>)}</ol>
               <CopyLine text={g.env} />
@@ -122,7 +114,7 @@ function AiCard({ i }: { i: number }) {
     </Card>
   )
 }
-const Status = ({ on }: { on: boolean }) => <span className={clsx('inline-flex items-center gap-1 rounded-full px-2 py-px text-[11px] font-bold', on ? 'bg-jade-500/15 text-jade-400' : 'bg-ink-700 text-fog-400')}><span className={clsx('w-1.5 h-1.5 rounded-full', on ? 'bg-jade-400' : 'bg-fog-500')} />{on ? 'Connected' : 'Built-in'}</span>
+const Status = ({ on }: { on: boolean }) => <span className={clsx('inline-flex items-center gap-1 rounded-md px-1.5 py-px text-[11px] font-medium', on ? 'bg-jade-500/15 text-jade-400' : 'bg-ink-700 text-fog-400')}><span className={clsx('w-1.5 h-1.5 rounded-full', on ? 'bg-jade-400' : 'bg-fog-500')} />{on ? 'Connected' : 'Built-in'}</span>
 
 /* ---------------- page ---------------- */
 type Res = '720' | '1080' | '4k' | 'source'
@@ -169,10 +161,10 @@ export default function Settings() {
   const label = aggr < 34 ? 'Gentle: obvious filler and pauses over 2 s' : aggr < 67 ? 'Balanced: filler, retakes and pauses over 1.5 s' : 'Tight: also shortens pauses over 0.8 s'
   return (
     <AppShell title="Settings" actions={<Button size="sm" variant={dirty ? 'agent' : 'primary'} onClick={save} disabled={saving}>{saving ? 'Saving…' : dirty ? 'Save changes' : 'Saved'}</Button>}>
-      <div className="grid gap-6 max-w-[880px]">
+      <div className="grid gap-5 max-w-[820px]">
         <Card title="Profile" i={0}>
           <div className="flex items-center gap-5 py-4">
-            <span className="w-16 h-16 shrink-0 rounded-2xl bg-gradient-to-br from-sky-400 to-jade-400 grid place-items-center text-[26px] font-display font-bold text-ink-900">{(name[0] ?? '?').toUpperCase()}</span>
+            <span className="w-14 h-14 shrink-0 rounded-full bg-ink-700 grid place-items-center text-[22px] font-semibold text-fog-200">{(name[0] ?? '?').toUpperCase()}</span>
             <div className="grid gap-3 flex-1 sm:grid-cols-2">
               <Field label="Name" value={name} onChange={e => { setName(e.target.value); setDirty(true) }} disabled={!online} maxLength={80} />
               <Field label="Email" value={user?.email ?? 'Not signed in'} readOnly disabled />
@@ -195,7 +187,7 @@ export default function Settings() {
         <Card title="How the AI edits" i={2} sub="Both the AI agent and the built-in planner follow these.">
           <Row t="How hard to cut" d={label}>
             <div className="w-full sm:w-56">
-              <input type="range" min={0} max={100} value={aggr} onChange={e => touch(setAggr)(+e.target.value)} aria-label="Cutting strength" className="w-full accent-amber-400" />
+              <input type="range" min={0} max={100} value={aggr} onChange={e => touch(setAggr)(+e.target.value)} aria-label="Cutting strength" className="w-full accent-[#8E80FF]" />
               <div className="flex justify-between text-[11.5px] text-fog-500"><span>Gentle</span><span>Tight</span></div>
             </div>
           </Row>
@@ -211,7 +203,7 @@ export default function Settings() {
           {online && usage ? (
             <div className="grid sm:grid-cols-4 gap-3 py-3">
               {([['Hours indexed', (usage.indexedMs / 3600000).toFixed(2)], ['Render minutes', (usage.renderedMs / 60000).toFixed(1)], ['AI runs applied', usage.agentRuns], ['AI requests', usage.aiRequests]] as const).map(([l, v]) => (
-                <div key={l} className="rounded-2xl bg-ink-800 p-4"><div className="text-[12.5px] text-fog-400">{l}</div><div className="font-display text-[26px] font-semibold mt-1">{v}</div></div>
+                <div key={l} className="rounded-lg border border-ink-700 bg-ink-850 p-4"><div className="text-[12.5px] text-fog-400">{l}</div><div className="text-[24px] font-semibold mt-1">{v}</div></div>
               ))}
               {usage.aiFallbacks > 0 && <p className="sm:col-span-4 text-[12.5px] text-fog-500">{usage.aiFallbacks} request{usage.aiFallbacks === 1 ? '' : 's'} fell back to the built-in planner (free-tier limit or provider error).</p>}
             </div>
@@ -225,7 +217,7 @@ export default function Settings() {
       </div>
       <Modal open={del.open} onClose={() => setDel(d => ({ ...d, open: false }))} label="Delete account">
         <form className="p-6" onSubmit={e => { e.preventDefault(); void deleteAccount() }}>
-          <h2 className="font-display text-[22px] font-semibold tracking-tight">Delete your account?</h2>
+          <h2 className="text-[18px] font-semibold">Delete your account?</h2>
           <p className="text-[13.5px] text-fog-400 mt-1.5">Every project, upload and render for <b className="text-fog-200">{user?.email}</b> is deleted permanently. Enter your password to confirm.</p>
           <div className="mt-4"><Field label="Password" type="password" autoComplete="current-password" autoFocus value={del.password} onChange={e => setDel(d => ({ ...d, password: e.target.value }))} /></div>
           <div className="mt-6 flex justify-end gap-2">

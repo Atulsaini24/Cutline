@@ -1,371 +1,274 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
-import { AnimatePresence, motion, useMotionValueEvent, useScroll, useSpring, useTransform, type MotionValue } from 'framer-motion'
-import { ArrowRight, AudioLines, Captions, History, MousePointerClick, Scissors, ShieldCheck, Smartphone, Sparkles, Undo2, UploadCloud, Wand2 } from 'lucide-react'
-import { Button, Kbd } from '../components/ui'
-import { CountUp, Magnetic, Marquee, Reveal, SplitText, Spotlight, Tilt } from '../components/fx'
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { ArrowRight, AudioLines, Captions, Check, History, MousePointerClick, Play, Scissors, ShieldCheck, Smartphone, Sparkles, Undo2, UploadCloud } from 'lucide-react'
+import clsx from 'clsx'
+import { Button } from '../components/ui'
 import { MarketingLayout } from '../components/site'
 import { frameCanvas } from '../lib/draw'
 import { SENTS } from '../lib/sample'
 
-const FilmRibbon = lazy(() => import('../components/three/FilmRibbon'))
-const StoryScene = lazy(() => import('../components/three/Story').then(m => ({ default: m.StoryScene })))
-const GlassMark = lazy(() => import('../components/three/Story').then(m => ({ default: m.GlassMark })))
-const ease = [0.2, 0.8, 0.2, 1] as const
-
-const PROMPTS = ['Tighten the first 15 seconds and remove repeated takes', 'Make three Shorts with bold captions', 'Cut the filler words, but keep the jokes', 'Find the strongest hook and open on it']
-
-function TypedPrompt() {
-  const [i, setI] = useState(0); const [n, setN] = useState(0)
-  useEffect(() => {
-    const full = PROMPTS[i]
-    if (n < full.length) { const t = setTimeout(() => setN(n + 1), 26 + Math.random() * 40); return () => clearTimeout(t) }
-    const t = setTimeout(() => { setI((i + 1) % PROMPTS.length); setN(0) }, 2400); return () => clearTimeout(t)
-  }, [i, n])
-  return <span>{PROMPTS[i].slice(0, n)}<motion.span className="inline-block w-[2px] h-[1.1em] align-[-3px] bg-amber-400 ml-0.5" animate={{ opacity: [1, 0, 1] }} transition={{ duration: 1, repeat: Infinity }} /></span>
+/** Thumbnails drawn once from the sample episode's illustrated frames. */
+function useThumbs(points: number[], w: number, h: number) {
+  const [t] = useState(() => points.map(s => frameCanvas(s, w, h).toDataURL('image/jpeg', .85)))
+  return t
 }
 
-/* ============ 1. Hero ============ */
+function Section({ id, eyebrow, title, sub, children, className }: { id?: string; eyebrow?: string; title: string; sub?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <section id={id} className={clsx('scroll-mt-16 px-5 md:px-8 py-20 md:py-28 max-w-[1160px] mx-auto', className)}>
+      {eyebrow && <div className="eyebrow text-accent-300">{eyebrow}</div>}
+      <h2 className="mt-3 text-[30px] md:text-[40px] font-semibold leading-[1.1] max-w-[22ch]">{title}</h2>
+      {sub && <p className="mt-4 text-[16px] text-fog-400 max-w-[58ch] leading-relaxed">{sub}</p>}
+      <div className="mt-12">{children}</div>
+    </section>
+  )
+}
+
+/* ============ Hero ============ */
 function Hero() {
   const nav = useNavigate()
-  const ref = useRef<HTMLElement>(null)
-  const { scrollYProgress } = useScroll({ target: ref, offset: ['start start', 'end start'] })
-  const textY = useTransform(scrollYProgress, [0, 1], ['0%', '-35%'])
-  const textO = useTransform(scrollYProgress, [0, 0.55], [1, 0])
-  const ribbonScale = useTransform(scrollYProgress, [0, 1], [1, 1.25])
-  const ribbonY = useTransform(scrollYProgress, [0, 1], ['0%', '-18%'])
-  const chips = [
-    { t: '−43.6 s', d: 'tighter', x: '8%', y: '18%' },
-    { t: '14 edits', d: 'from one instruction', x: '78%', y: '6%' },
-    { t: '3 Shorts', d: 'vertical, captioned', x: '84%', y: '60%' },
+  return (
+    <section className="relative overflow-hidden">
+      <div aria-hidden className="absolute inset-0 bg-grid" />
+      <div aria-hidden className="absolute left-1/2 -translate-x-1/2 top-[-240px] w-[900px] h-[500px] rounded-full bg-accent-500/15 blur-[120px]" />
+      <div className="relative px-5 md:px-8 pt-20 md:pt-28 max-w-[1160px] mx-auto text-center">
+        <div className="inline-flex items-center gap-2 rounded-full border border-ink-600 bg-ink-900 px-3 py-1 text-[13px] text-fog-300">
+          <Sparkles size={13} className="text-accent-300" /> Free to run with Gemini, Groq or a local model
+        </div>
+        <h1 className="mt-6 mx-auto text-[40px] sm:text-[56px] md:text-[68px] font-semibold leading-[1.03] tracking-[-0.035em] max-w-[16ch]">
+          Edit video by describing it.
+        </h1>
+        <p className="mt-5 mx-auto max-w-[56ch] text-[17px] md:text-[18px] leading-relaxed text-fog-300">
+          Upload a long recording and type what you want. Cutline puts every suggested cut on a real timeline, where you can review it, change it, or undo it in one click.
+        </p>
+        <div className="mt-8 flex flex-wrap justify-center gap-3">
+          <Button size="lg" variant="agent" onClick={() => nav('/editor')}>Try the demo project <ArrowRight size={16} /></Button>
+          <Button size="lg" variant="secondary" icon={<UploadCloud size={16} />} onClick={() => nav('/upload')}>Upload a video</Button>
+        </div>
+        <p className="mt-4 text-[13px] text-fog-500">No sign-up needed for the demo.</p>
+      </div>
+      <div className="relative px-5 md:px-8 mt-14 md:mt-16 max-w-[1160px] mx-auto">
+        <ProductPreview />
+        <div aria-hidden className="absolute inset-x-0 -bottom-px h-12 bg-gradient-to-t from-ink-950 to-transparent pointer-events-none" />
+      </div>
+    </section>
+  )
+}
+
+/** A static, faithful miniature of the editor: transcript, preview, AI plan and timeline. */
+function ProductPreview() {
+  const [frame] = useThumbs([SENTS[3].s + 400], 640, 360)
+  const words: [string, 'cut' | 'filler' | null][] = [
+    ['Okay,', 'cut'], ['is', 'cut'], ['it', 'cut'], ['recording?', 'cut'], ['Welcome', null], ['back', null], ['to', null], ['Small', null], ['Room', null], ['Sound.', null],
+    ['Most', null], ['people', null], ['think', null], ['a', null], ['home', null], ['studio', null], ['costs,', null], ['uh,', 'filler'], ['thousands', null], ['of', null], ['dollars.', null],
   ]
+  const clips = [[0, 8, 1], [8, 31], [31, 34, 1], [34, 58], [58, 62, 1], [62, 100]]
   return (
-    <section ref={ref} className="relative min-h-[112svh] flex flex-col overflow-hidden grain">
-      <div className="absolute inset-0 bg-[radial-gradient(80%_60%_at_50%_30%,#1F232C_0%,#14171D_70%)]" />
-      <div aria-hidden className="absolute inset-0 opacity-[.35] [background-image:linear-gradient(rgba(255,255,255,.04)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.04)_1px,transparent_1px)] [background-size:64px_64px] [mask-image:radial-gradient(70%_60%_at_50%_30%,#000,transparent)]" />
-      <Spotlight />
-      <motion.div style={{ y: textY, opacity: textO }} className="relative z-10 px-6 md:px-10 pt-[15vh] md:pt-[15vh] max-w-[1240px] w-full mx-auto">
-        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}
-          className="inline-flex items-center gap-2 rounded-full border border-ink-600 bg-ink-850/70 backdrop-blur px-3 py-1 text-[12.5px] text-fog-300">
-          <span className="relative flex w-2 h-2"><span className="absolute inset-0 rounded-full bg-amber-400 animate-ping opacity-70" /><span className="relative w-2 h-2 rounded-full bg-amber-400" /></span>
-          The AI proposes. You approve every cut.
-        </motion.div>
-        <SplitText text="Describe the edit. Review every cut." delay={0.25}
-          className="mt-6 font-display font-semibold tracking-[-0.045em] text-[48px] leading-[0.95] sm:text-[68px] md:text-[88px] max-w-[14ch]" />
-        <motion.p initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, ease, delay: 0.75 }}
-          className="mt-7 max-w-[50ch] text-[17px] md:text-[18px] leading-relaxed text-fog-300">
-          Cutline reads your recording, plans the edit you ask for, and puts it on a real timeline. Every cut can be inspected, nudged, or undone in one click.
-        </motion.p>
-        <motion.div initial={{ opacity: 0, y: 20, scale: .97 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.8, ease, delay: 0.9 }}
-          className="mt-9 max-w-[640px] rounded-2xl p-[1px] bg-[conic-gradient(from_var(--a),#F7BE4A22,#F7BE4A,#7CC4FF,#F7BE4A22)] [animation:spin-border_6s_linear_infinite]">
-          <div className="rounded-2xl bg-ink-850/95 backdrop-blur-xl p-2 pl-4 flex items-center gap-3">
-            <Sparkles size={18} className="text-amber-400 shrink-0" />
-            <div className="flex-1 min-w-0 truncate text-[15px] text-fog-100 py-2" data-cursor="Try it" onClick={() => nav('/editor')}><TypedPrompt /></div>
-            <Button variant="agent" onClick={() => nav('/editor')}>Plan edit</Button>
-          </div>
-        </motion.div>
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1.1 }} className="mt-6 flex flex-wrap gap-3">
-          <Magnetic><Button size="lg" variant="primary" onClick={() => nav('/editor')}>Open the demo project <ArrowRight size={17} /></Button></Magnetic>
-          <Magnetic><Button size="lg" variant="secondary" icon={<UploadCloud size={17} />} onClick={() => nav('/projects')}>Upload a video</Button></Magnetic>
-        </motion.div>
-      </motion.div>
-      <motion.div style={{ scale: ribbonScale, y: ribbonY }} className="relative z-0 flex-1 min-h-[300px] -mt-10">
-        <Suspense fallback={null}><FilmRibbon className="absolute inset-0" /></Suspense>
-        {chips.map((c, i) => (
-          <motion.div key={c.t} className="absolute hidden md:block" style={{ left: c.x, top: c.y }}
-            initial={{ opacity: 0, y: 20, scale: .8 }} animate={{ opacity: 1, y: [0, -10, 0], scale: 1 }}
-            transition={{ opacity: { delay: 1.4 + i * 0.15 }, scale: { delay: 1.4 + i * 0.15 }, y: { duration: 4 + i, repeat: Infinity, ease: 'easeInOut' } }}>
-            <div className="rounded-xl border border-ink-600/80 bg-ink-850/70 backdrop-blur-xl px-3.5 py-2 shadow-lift">
-              <div className="font-display text-[20px] font-semibold text-amber-300 leading-none">{c.t}</div>
-              <div className="text-[11.5px] text-fog-400 mt-1">{c.d}</div>
-            </div>
-          </motion.div>
-        ))}
-      </motion.div>
-      <motion.div style={{ opacity: textO }} className="absolute bottom-6 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-2 text-[12px] text-fog-400">
-        Scroll
-        <span className="w-[22px] h-[34px] rounded-full border border-ink-500 flex justify-center pt-1.5"><motion.span className="w-1 h-1.5 rounded-full bg-amber-400" animate={{ y: [0, 10, 0], opacity: [1, 0.2, 1] }} transition={{ duration: 1.6, repeat: Infinity }} /></span>
-      </motion.div>
-    </section>
-  )
-}
-
-/* ============ 2. Instruction marquee ============ */
-const ASKS = ['Tighten the first 15 seconds', 'Remove every “um” and “uh”', 'Keep the last take of each line', 'Make three Shorts', 'Add bold captions', 'Shorten pauses over 1.5 s', 'Open on the strongest hook', 'Cut the dead air before the intro']
-function Asks() {
-  const chip = (t: string, i: number) => (
-    <span className="inline-flex items-center gap-2.5 rounded-full border border-ink-700 bg-ink-850 px-5 py-3 text-[16px] text-fog-200 whitespace-nowrap">
-      <Wand2 size={16} className={i % 2 ? 'text-sky-400' : 'text-amber-400'} />{t}
-    </span>
-  )
-  return (
-    <section className="py-14 grid gap-4 border-y border-ink-750 bg-ink-900">
-      <Marquee items={ASKS.map(chip)} />
-      <Marquee reverse items={[...ASKS].reverse().map(chip)} />
-    </section>
-  )
-}
-
-/* ============ 3. Scroll story with 3D flow ============ */
-const STEPS = [
-  { k: 'Upload', t: 'A pile of raw footage', d: 'Drop a long recording. It uploads in parts, resumes after a dropped connection, and gets transcribed word by word.', icon: UploadCloud },
-  { k: 'Index', t: 'Laid out as a timeline', d: 'Speakers, shots, filler words, pauses and repeated takes are found and lined up against every word you said.', icon: AudioLines },
-  { k: 'Edit', t: 'The AI cuts, you review', d: 'Ask for an edit. Proposed cuts are marked first; applied ones lift out and the timeline closes the gap. One click reverts the run.', icon: Scissors },
-  { k: 'Export', t: 'One recording, many outputs', d: 'The best moments become vertical Shorts with captions and the speaker kept in frame, ready to render.', icon: Smartphone },
-]
-function Story() {
-  const ref = useRef<HTMLElement>(null)
-  const { scrollYProgress } = useScroll({ target: ref, offset: ['start start', 'end end'] })
-  const p = useSpring(scrollYProgress, { stiffness: 90, damping: 24, mass: 0.4 })
-  const [step, setStep] = useState(0)
-  useMotionValueEvent(scrollYProgress, 'change', v => setStep(v < 0.24 ? 0 : v < 0.5 ? 1 : v < 0.72 ? 2 : 3))
-  const bar = useTransform(scrollYProgress, [0, 1], ['0%', '100%'])
-  return (
-    <section id="how" ref={ref} className="relative h-[460vh]">
-      <div className="sticky top-0 h-[100svh] overflow-hidden">
-        <div className="absolute inset-0 bg-[radial-gradient(60%_50%_at_60%_50%,#1E222A,#14171D)]" />
-        <Suspense fallback={null}><StoryScene progress={p} className="absolute inset-0" /></Suspense>
-        <div aria-hidden className="absolute inset-y-0 left-0 w-full md:w-[40%] bg-gradient-to-t md:bg-gradient-to-r from-ink-900 via-ink-900/60 to-transparent pointer-events-none" />
-        <div className="relative z-10 h-full max-w-[1240px] mx-auto px-6 md:px-10 flex flex-col justify-end md:justify-center pb-14 md:pb-0 pointer-events-none">
-          <div className="text-[13px] text-fog-400 font-semibold">How it works</div>
-          <div className="mt-4 relative max-w-[400px] min-h-[240px]">
-            <AnimatePresence mode="wait">
-              <motion.div key={step} initial={{ opacity: 0, y: 30, filter: 'blur(8px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -20, filter: 'blur(8px)' }} transition={{ duration: 0.5, ease }}>
-                <div className="flex items-baseline gap-3">
-                  <span className="font-display text-[64px] md:text-[88px] leading-none font-bold text-transparent [-webkit-text-stroke:1.5px_#4D5462]">{step + 1}</span>
-                  <span className="text-[14px] font-semibold text-amber-300">{STEPS[step].k}</span>
-                </div>
-                <h3 className="mt-3 font-display text-[32px] md:text-[44px] font-semibold tracking-[-0.03em] leading-[1.02]">{STEPS[step].t}</h3>
-                <p className="mt-4 text-[16px] leading-relaxed text-fog-300">{STEPS[step].d}</p>
-              </motion.div>
-            </AnimatePresence>
-          </div>
-          <div className="mt-10 flex items-center gap-3 max-w-[400px]">
-            {STEPS.map((s, i) => (
-              <div key={s.k} className={`flex-1 flex items-center gap-1.5 text-[12px] font-semibold transition-colors ${i <= step ? 'text-fog-100' : 'text-fog-500'}`}><s.icon size={13} />{s.k}</div>
+    <div className="rounded-xl border border-ink-600 bg-ink-900 shadow-[0_30px_80px_-20px_rgba(0,0,0,.8)] overflow-hidden text-left">
+      {/* title bar */}
+      <div className="flex items-center gap-2 h-10 px-4 border-b border-ink-700 bg-ink-850">
+        <span className="flex gap-1.5"><i className="w-2.5 h-2.5 rounded-full bg-ink-600" /><i className="w-2.5 h-2.5 rounded-full bg-ink-600" /><i className="w-2.5 h-2.5 rounded-full bg-ink-600" /></span>
+        <span className="ml-3 min-w-0 truncate text-[12.5px] text-fog-300">Episode 14, home studio on a budget</span>
+        <span className="ml-auto rounded-md bg-accent-500 px-2.5 py-1 text-[11.5px] font-medium text-white">Export</span>
+      </div>
+      <div className="grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] md:min-h-[300px]">
+        {/* transcript */}
+        <div className="hidden md:block border-r border-ink-700 p-4">
+          <div className="text-[11px] font-medium text-fog-500 uppercase tracking-wider">Transcript</div>
+          <p className="mt-3 text-[13.5px] leading-7 text-fog-200">
+            {words.map(([w, s], i) => (
+              <span key={i}><span className={clsx(s === 'cut' && 'text-accent-300/80 line-through decoration-accent-400', s === 'filler' && 'bg-accent-400/15 rounded px-0.5 shadow-[inset_0_-2px_0_#8E80FF]')}>{w}</span>{' '}</span>
             ))}
+          </p>
+        </div>
+        {/* preview */}
+        <div className="p-4 flex flex-col">
+          <div className="relative rounded-lg overflow-hidden bg-black aspect-video">
+            <img src={frame} alt="" className="absolute inset-0 w-full h-full object-cover" />
+            <span className="absolute bottom-3 inset-x-0 text-center text-[14px] font-semibold [text-shadow:0_1px_3px_#000]">a home studio costs thousands</span>
           </div>
-          <div className="mt-2 h-[2px] max-w-[400px] bg-ink-700 rounded overflow-hidden"><motion.div className="h-full bg-amber-400" style={{ width: bar }} /></div>
+          <div className="mt-3 flex items-center gap-2 text-[12px] text-fog-400">
+            <span className="w-7 h-7 rounded-full bg-fog-100 text-ink-950 grid place-items-center"><Play size={12} fill="currentColor" /></span>
+            <span className="font-mono">0:12.4 / 3:03.2</span>
+            <span className="ml-auto text-jade-400">−43.6 s</span>
+          </div>
+        </div>
+        {/* AI panel */}
+        <div className="hidden md:flex flex-col border-l border-ink-700 p-4">
+          <div className="text-[11px] font-medium text-fog-500 uppercase tracking-wider">Edit with AI</div>
+          <div className="mt-3 self-end max-w-[90%] rounded-lg bg-ink-750 px-3 py-2 text-[12.5px]">Tighten the opening and remove repeated takes</div>
+          <div className="mt-3 rounded-lg border border-ink-700 bg-ink-850 p-3 text-[12.5px]">
+            <div className="font-medium">Plan: 14 edits, −43.6 s</div>
+            {['Cut the pre-roll (0:00–0:08)', 'Remove 3 repeated takes', 'Remove 10 filler words'].map(t => (
+              <div key={t} className="mt-2 flex items-center gap-2 text-fog-300"><span className="w-3.5 h-3.5 rounded bg-accent-500 grid place-items-center"><Check size={10} strokeWidth={3} className="text-white" /></span>{t}</div>
+            ))}
+            <div className="mt-3 flex gap-2"><span className="flex-1 text-center rounded-md bg-accent-500 py-1.5 text-white font-medium">Apply</span><span className="flex-1 text-center rounded-md border border-ink-600 py-1.5 text-fog-300">Review</span></div>
+          </div>
         </div>
       </div>
-    </section>
-  )
-}
-
-/* ============ 4. Statement that lights up word by word ============ */
-function Word({ w, range, p }: { w: string; range: [number, number]; p: MotionValue<number> }) {
-  const o = useTransform(p, range, [0.12, 1]); const c = useTransform(p, range, ['#6B7282', w.startsWith('*') ? '#F7BE4A' : '#EEF0F5'])
-  return <motion.span style={{ opacity: o, color: c }} className="inline-block mr-[0.25em]">{w.replace('*', '')}</motion.span>
-}
-function Statement() {
-  const ref = useRef<HTMLElement>(null)
-  const { scrollYProgress } = useScroll({ target: ref, offset: ['start 0.85', 'end 0.45'] })
-  const words = 'The AI never touches your video. It can only *propose small, *typed edits. Each one is *checked against your timeline, written to a history you can scroll back through, and *grouped so one click undoes a whole instruction.'.split(' ')
-  return (
-    <section ref={ref} className="px-6 md:px-10 py-36 max-w-[1240px] mx-auto">
-      <p className="font-display text-[32px] sm:text-[44px] md:text-[60px] font-semibold tracking-[-0.03em] leading-[1.08]">
-        {words.map((w, i) => <Word key={i} w={w} p={scrollYProgress} range={[i / words.length, (i + 1) / words.length]} />)}
-      </p>
-    </section>
-  )
-}
-
-/* ============ 5. Bento features ============ */
-function MiniTranscript() {
-  const words = 'Most people think a home studio costs, uh, thousands of dollars.'.split(' ')
-  return (
-    <p className="text-[15px] leading-8 text-fog-200">
-      {words.map((w, k) => {
-        const cut = w === 'uh,'
-        return <span key={k} className="relative mr-1.5 inline-block">
-          <motion.span className="inline-block" animate={cut ? { opacity: [1, 1, 0.45, 0.45, 1], color: ['#EEF0F5', '#EEF0F5', '#F7BE4A', '#F7BE4A', '#EEF0F5'] } : {}} transition={{ duration: 4, repeat: Infinity, times: [0, .25, .35, .85, 1] }}>{w}</motion.span>
-          {cut && <motion.span className="absolute left-0 right-0 top-1/2 h-[2px] bg-amber-400 origin-left" animate={{ scaleX: [0, 0, 1, 1, 0] }} transition={{ duration: 4, repeat: Infinity, times: [0, .25, .35, .85, 1] }} />}
-        </span>
-      })}
-    </p>
-  )
-}
-function MiniUndo() {
-  const [on, setOn] = useState(true)
-  useEffect(() => { const t = setInterval(() => setOn(o => !o), 2000); return () => clearInterval(t) }, [])
-  const clips = on ? [[0, 30], [30, 52], [52, 100]] : [[0, 30], [30, 41, 1], [41, 63], [63, 75, 1], [75, 100]]
-  return (
-    <div>
-      <div className="relative h-11 rounded-lg bg-ink-800 overflow-hidden">
-        {clips.map(([a, b, x], k) => <motion.div key={(on ? 'a' : 'b') + k} className={`absolute top-1.5 bottom-1.5 rounded-md ${x ? 'bg-amber-400/40 border border-amber-400' : 'bg-sky-500/70'}`} initial={{ opacity: 0 }} animate={{ opacity: 1, left: `${a}%`, width: `${b - a - 1}%` }} transition={{ duration: 0.6, ease }} />)}
-      </div>
-      <div className="mt-3 flex items-center gap-2 text-[13px] text-fog-300"><Kbd>⌘Z</Kbd> {on ? 'Run applied' : 'Whole run undone'}</div>
-    </div>
-  )
-}
-function MiniCaptions() {
-  const w = ['Your', 'room', 'is', 'the', 'biggest', 'mic']
-  const [i, setI] = useState(0)
-  useEffect(() => { const t = setInterval(() => setI(x => (x + 1) % w.length), 420); return () => clearInterval(t) }, [])
-  const s = Math.floor(i / 3) * 3
-  return (
-    <div className="h-24 rounded-xl bg-gradient-to-b from-[#2f3540] to-[#191c22] grid place-items-center">
-      <div className="font-display font-extrabold text-[26px] tracking-tight [text-shadow:0_2px_0_#000]">
-        {w.slice(s, s + 3).map((x, k) => <motion.span key={x} animate={{ color: s + k === i ? '#FFD27A' : '#ffffff', scale: s + k === i ? 1.1 : 1 }} className="inline-block mx-1">{x}</motion.span>)}
-      </div>
-    </div>
-  )
-}
-function MiniUpload() {
-  return (
-    <div className="grid gap-1" style={{ gridTemplateColumns: 'repeat(12,1fr)' }}>
-      {Array.from({ length: 36 }).map((_, k) => <motion.span key={k} className="aspect-square rounded-[3px]" animate={{ backgroundColor: k === 21 ? ['#2D323D', '#F0675A', '#F0675A', '#7CC4FF', '#7CC4FF'] : ['#2D323D', '#7CC4FF', '#7CC4FF'] }} transition={{ duration: 5, repeat: Infinity, delay: k * 0.06 + (k > 21 ? 0.7 : 0), times: k === 21 ? [0, .1, .3, .4, 1] : [0, .08, 1] }} />)}
-    </div>
-  )
-}
-function MiniHistory() {
-  const rows = [['v4', 'Trimmed clip end', 'sky'], ['v3', 'AI run 1: 14 edits', 'amber'], ['v2', 'Added B-roll', 'sky'], ['v1', 'Cut “so, um,”', 'sky']]
-  return (
-    <div className="relative grid gap-1.5">
-      <span className="absolute left-[5px] top-2 bottom-2 w-px bg-ink-600" />
-      {rows.map(([v, l, c], i) => <motion.div key={v} initial={{ opacity: 0, x: -10 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }} transition={{ delay: i * 0.12 }} className="relative flex items-center gap-3 text-[13px]"><span className={`w-[11px] h-[11px] rounded-full ring-4 ring-ink-850 ${c === 'amber' ? 'bg-amber-400' : 'bg-sky-400'}`} /><span className="text-fog-500 w-6">{v}</span><span className="text-fog-200">{l}</span></motion.div>)}
-    </div>
-  )
-}
-function MiniValidate() {
-  return (
-    <div className="grid gap-1.5 text-[13px]">
-      {['cut 0:00.0 to 0:15.6', 'cut 0:20.7 to 0:28.2', 'trim clip 4 end'].map((t, i) => (
-        <motion.div key={t} className="flex items-center gap-2 rounded-lg bg-ink-800 px-3 py-2" initial={{ opacity: 0, y: 8 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ delay: i * 0.2 }}>
-          <motion.span initial={{ scale: 0 }} whileInView={{ scale: 1 }} viewport={{ once: true }} transition={{ delay: 0.4 + i * 0.2, type: 'spring' }}><ShieldCheck size={15} className="text-jade-400" /></motion.span>
-          <span className="text-fog-200">{t}</span><span className="ml-auto text-[11.5px] text-jade-400">valid</span>
-        </motion.div>
-      ))}
-    </div>
-  )
-}
-const BENTO = [
-  { t: 'Edit by deleting words', d: 'Select words in the transcript and press Delete. The video follows.', c: <MiniTranscript />, cls: 'md:col-span-2', icon: MousePointerClick },
-  { t: 'Undo a whole instruction', d: 'Every AI run is grouped, so one undo puts all of it back.', c: <MiniUndo />, cls: 'md:col-span-2', icon: Undo2 },
-  { t: 'Captions that keep up', d: 'Generated from word timings, styled for Shorts, and editable.', c: <MiniCaptions />, cls: '', icon: Captions },
-  { t: 'Checked before applied', d: 'Each proposed edit is validated against the current timeline first.', c: <MiniValidate />, cls: '', icon: ShieldCheck },
-  { t: 'Uploads that survive', d: 'Hours of footage upload in parts and resume where they stopped.', c: <MiniUpload />, cls: '', icon: UploadCloud },
-  { t: 'A history you can walk back', d: 'Jump to any version, save snapshots, restore them later.', c: <MiniHistory />, cls: '', icon: History },
-]
-function Bento() {
-  return (
-    <section className="px-6 md:px-10 pb-32 max-w-[1240px] mx-auto">
-      <SplitText as="h2" text="Everything you need to trust the cut" className="font-display text-[36px] md:text-[56px] font-semibold tracking-[-0.035em] leading-[1] max-w-[16ch]" />
-      <div className="mt-12 grid md:grid-cols-4 gap-4" style={{ perspective: 1400 }}>
-        {BENTO.map((b, i) => (
-          <Reveal key={b.t} delay={(i % 4) * 0.08} className={b.cls}>
-            <Tilt max={5} className="h-full rounded-3xl border border-ink-700 bg-gradient-to-b from-ink-800 to-ink-850 p-6 flex flex-col overflow-hidden group">
-              <div className="flex items-center gap-2.5">
-                <span className="w-9 h-9 shrink-0 rounded-xl bg-ink-750 border border-ink-600 grid place-items-center text-amber-300 group-hover:rotate-[-8deg] group-hover:scale-110 transition"><b.icon size={17} /></span>
-                <h3 className="font-display text-[19px] font-semibold tracking-tight leading-tight">{b.t}</h3>
-              </div>
-              <p className="mt-2.5 text-[14px] text-fog-400 leading-relaxed">{b.d}</p>
-              <div className="mt-auto pt-7">{b.c}</div>
-            </Tilt>
-          </Reveal>
-        ))}
-      </div>
-    </section>
-  )
-}
-
-/* ============ 6. Horizontal outputs ============ */
-function Outputs() {
-  const ref = useRef<HTMLElement>(null)
-  const { scrollYProgress } = useScroll({ target: ref, offset: ['start start', 'end end'] })
-  const x = useTransform(scrollYProgress, [0, 1], ['2%', '-58%'])
-  const [thumbs] = useState(() => [SENTS[4].s + 300, SENTS[9].s + 300, SENTS[19].s + 300, SENTS[26].s + 300, SENTS[29].s + 300].map(s => frameCanvas(s, 480, 270).toDataURL('image/jpeg', .85)))
-  const cards = [
-    { t: 'Main edit', d: '16:9, 1080p, 3:03', v: false, img: thumbs[0], cap: '' },
-    { t: 'Your room is the biggest microphone you own', d: 'Short, 0:35, hook score 92', v: true, img: thumbs[1], cap: 'Every flat wall' },
-    { t: 'A $60 mic beat our condenser', d: 'Short, 0:37, hook score 88', v: true, img: thumbs[2], cap: 'Sixty dollars' },
-    { t: 'Stop looking like a crime documentary', d: 'Short, 0:27, hook score 84', v: true, img: thumbs[3], cap: 'One soft light' },
-    { t: 'Chapters', d: 'Coming next: auto chapters and B-roll suggestions', v: false, img: thumbs[4], cap: '' },
-  ]
-  return (
-    <section ref={ref} className="relative h-[300vh]">
-      <div className="sticky top-0 h-[100svh] overflow-hidden flex flex-col justify-center">
-        <div className="px-6 md:px-10 max-w-[1240px] w-full mx-auto">
-          <SplitText as="h2" text="One recording. Many outputs." className="font-display text-[36px] md:text-[56px] font-semibold tracking-[-0.035em] leading-[1]" />
-          <p className="mt-3 text-fog-400 max-w-[48ch]">From the same timeline: the long cut for YouTube and vertical Shorts for everywhere else.</p>
-        </div>
-        <motion.div style={{ x }} className="mt-10 flex gap-6 pl-6 md:pl-10 items-end">
-          {cards.map((c, i) => (
-            <motion.div key={c.t} whileHover={{ y: -12 }} transition={{ type: 'spring', stiffness: 300, damping: 20 }} data-cursor={i === 4 ? 'Soon' : 'Watch'}
-              className={`shrink-0 rounded-3xl border border-ink-700 bg-ink-850 p-3 ${c.v ? 'w-[210px] md:w-[240px]' : 'w-[min(520px,80vw)]'}`}>
-              <div className={`relative rounded-2xl overflow-hidden bg-black ${c.v ? 'aspect-[9/16]' : 'aspect-video'}`}>
-                <img src={c.img} alt="" className={`absolute inset-0 w-full h-full object-cover ${i === 4 ? 'opacity-40 grayscale' : ''}`} />
-                {c.v && <div className="absolute inset-x-3 bottom-8 text-center font-display font-extrabold text-[19px] [text-shadow:0_2px_0_#000,0_0_12px_#000]">{c.cap.split(' ').map((w, k, a) => <span key={k} className={k === a.length - 1 ? 'text-amber-300' : ''}>{w} </span>)}</div>}
-                <span className="absolute top-2.5 left-2.5 rounded-md bg-black/55 backdrop-blur px-2 py-0.5 text-[11px] font-semibold">{c.v ? '9:16' : i === 4 ? 'Soon' : '16:9'}</span>
-              </div>
-              <div className="px-1.5 pt-3 pb-1"><div className="font-display font-semibold text-[16px] leading-snug">{c.t}</div><div className="text-[12.5px] text-fog-400 mt-1">{c.d}</div></div>
-            </motion.div>
+      {/* timeline */}
+      <div className="border-t border-ink-700 px-4 py-3 bg-ink-850">
+        <div className="relative h-9 rounded-md bg-ink-800">
+          {clips.map(([a, b, x], k) => (
+            <div key={k} className={clsx('absolute top-1 bottom-1 rounded', x ? 'hatch opacity-80' : 'bg-sky-500/30 border border-sky-400/50')} style={{ left: `${a}%`, width: `calc(${b - a}% - 3px)` }} />
           ))}
-        </motion.div>
+          <div className="absolute top-[-4px] bottom-[-4px] w-[2px] bg-fog-100 rounded" style={{ left: '22%' }} />
+        </div>
+        <div className="mt-1.5 h-5 rounded bg-ink-800 flex items-center gap-[2px] px-1 overflow-hidden">
+          {Array.from({ length: 120 }).map((_, i) => <span key={i} className="flex-1 bg-jade-500/50 rounded-sm" style={{ height: `${25 + Math.abs(Math.sin(i * 1.7) * 55) + (i % 7) * 3}%` }} />)}
+        </div>
       </div>
-    </section>
+    </div>
   )
 }
 
-/* ============ 7. Numbers ============ */
-function Numbers() {
-  const items = [
-    { n: 14, s: '', l: 'edits planned from one sentence in the demo' },
-    { n: 43.6, s: ' s', d: 1, l: 'of dead air and retakes removed' },
-    { n: 3, s: '', l: 'vertical Shorts found in a 3:47 recording' },
-    { n: 1, s: ' click', l: 'to revert everything an instruction did' },
-  ]
+/* ============ Features ============ */
+const FEATURES = [
+  { icon: Sparkles, t: 'Plain-English edits', d: '“Remove the retakes and make three Shorts.” The AI turns that into a list of specific cuts you can read before anything changes.' },
+  { icon: MousePointerClick, t: 'Edit the transcript', d: 'Select words and press Delete. The video follows the text, so cutting a sentence is as easy as editing a document.' },
+  { icon: Undo2, t: 'Undo a whole instruction', d: 'Every AI run is grouped. One click reverts all of it, while edits you made afterwards stay in place.' },
+  { icon: ShieldCheck, t: 'Checked before applied', d: 'Each proposed cut is validated against the current timeline. Invalid edits are rejected, never applied silently.' },
+  { icon: Captions, t: 'Captions from word timings', d: 'Captions are generated from the transcript, styled for Shorts, and editable line by line.' },
+  { icon: History, t: 'Full version history', d: 'Jump to any earlier version or snapshot. Nothing is ever lost, including the parts you cut.' },
+]
+function Features() {
   return (
-    <section className="px-6 md:px-10 py-28 max-w-[1240px] mx-auto">
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 border-y border-ink-700">
-        {items.map((it, i) => (
-          <Reveal key={it.l} delay={i * 0.1} className="p-7 border-ink-700 lg:border-r lg:last:border-r-0">
-            <div className="font-display text-[56px] md:text-[64px] font-semibold tracking-[-0.04em] leading-none"><CountUp to={it.n} decimals={it.d ?? 0} suffix={it.s} /></div>
-            <p className="mt-3 text-[14px] text-fog-400 max-w-[24ch]">{it.l}</p>
-          </Reveal>
+    <Section id="features" eyebrow="Features" title="An AI editor you can actually trust" sub="The AI suggests. You decide. Every change is visible, explained and reversible.">
+      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-px rounded-xl overflow-hidden border border-ink-700 bg-ink-700">
+        {FEATURES.map(f => (
+          <div key={f.t} className="bg-ink-950 p-6 md:p-7">
+            <span className="w-9 h-9 rounded-lg border border-ink-600 bg-ink-850 grid place-items-center text-accent-300"><f.icon size={17} /></span>
+            <h3 className="mt-4 text-[16px] font-semibold">{f.t}</h3>
+            <p className="mt-2 text-[14px] text-fog-400 leading-relaxed">{f.d}</p>
+          </div>
         ))}
       </div>
-      <p className="mt-4 text-[12.5px] text-fog-500">Numbers from the built-in sample episode. Real benchmarks get published once the evaluation set runs in CI.</p>
-    </section>
+    </Section>
   )
 }
 
-/* ============ 8. Final CTA ============ */
-function FinalCTA() {
+/* ============ How it works ============ */
+const STEPS = [
+  { icon: UploadCloud, t: 'Upload', d: 'Drop in a long recording. Large files upload in parts and resume if your connection drops.' },
+  { icon: AudioLines, t: 'Index', d: 'Cutline transcribes every word and finds pauses, filler words, shots and repeated takes.' },
+  { icon: Scissors, t: 'Edit', d: 'Ask for changes in plain English, or cut directly in the transcript and timeline.' },
+  { icon: Smartphone, t: 'Export', d: 'Render the main edit and vertical Shorts with captions, then share a review link.' },
+]
+function How() {
+  return (
+    <Section id="how" eyebrow="How it works" title="From raw recording to finished cut in four steps">
+      <ol className="grid md:grid-cols-4 gap-4">
+        {STEPS.map((s, i) => (
+          <li key={s.t} className="card p-5">
+            <div className="flex items-center justify-between">
+              <span className="w-9 h-9 rounded-lg bg-ink-800 grid place-items-center text-fog-200"><s.icon size={17} /></span>
+              <span className="font-mono text-[12px] text-fog-500">0{i + 1}</span>
+            </div>
+            <h3 className="mt-4 text-[16px] font-semibold">{s.t}</h3>
+            <p className="mt-2 text-[14px] text-fog-400 leading-relaxed">{s.d}</p>
+          </li>
+        ))}
+      </ol>
+    </Section>
+  )
+}
+
+/* ============ Principle: the AI never touches the video ============ */
+function Principle() {
+  const ops = [
+    ['cut', '0:00.0 → 0:08.2', 'Pre-roll before the intro'],
+    ['cut', '0:41.3 → 0:47.9', 'Repeated take, kept the last one'],
+    ['cut', '1:12.6 → 1:13.0', 'Filler word “uh”'],
+    ['addShorts', '3 sequences', 'Strongest standalone moments'],
+  ]
+  return (
+    <Section eyebrow="Built for control" title="The AI never touches your video" sub="It can only propose small, typed edits. Each one is checked against your timeline, written to a history, and grouped so a single click undoes the whole instruction.">
+      <div className="grid lg:grid-cols-[1.3fr_1fr] gap-6 items-start">
+        <div className="card overflow-hidden">
+          <div className="flex items-center justify-between px-5 h-11 border-b border-ink-700 text-[13px]">
+            <span className="text-fog-300">AI run 1 · “Tighten the opening”</span>
+            <span className="inline-flex items-center gap-1.5 text-jade-400"><ShieldCheck size={14} /> All edits valid</span>
+          </div>
+          <ul className="divide-y divide-ink-700">
+            {ops.map(([op, at, why]) => (
+              <li key={at} className="flex items-center gap-4 px-5 py-3.5 text-[13.5px]">
+                <span className="font-mono text-[12px] rounded bg-accent-400/10 text-accent-300 px-1.5 py-0.5 w-[78px] text-center">{op}</span>
+                <span className="font-mono text-[12.5px] text-fog-200 w-[140px] shrink-0">{at}</span>
+                <span className="text-fog-400 truncate">{why}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <ul className="grid gap-5">
+          {[
+            ['Review before applying', 'The plan appears first. Untick any cut you want to keep.'],
+            ['See exactly what changed', 'AI cuts are marked in violet, yours in cyan, on both transcript and timeline.'],
+            ['Revert one run, keep the rest', 'Undo everything an instruction did without losing later manual edits.'],
+          ].map(([t, d]) => (
+            <li key={t} className="flex gap-3">
+              <span className="mt-0.5 w-5 h-5 shrink-0 rounded-full bg-accent-500/15 text-accent-300 grid place-items-center"><Check size={12} strokeWidth={3} /></span>
+              <div><div className="text-[15px] font-medium">{t}</div><p className="mt-1 text-[14px] text-fog-400 leading-relaxed">{d}</p></div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Section>
+  )
+}
+
+/* ============ Outputs ============ */
+function Outputs() {
+  const thumbs = useThumbs([SENTS[4].s + 300, SENTS[9].s + 300, SENTS[19].s + 300, SENTS[26].s + 300], 480, 270)
+  const shorts = [
+    { t: 'Your room is the biggest microphone', d: '0:35', img: thumbs[1] },
+    { t: 'A $60 mic beat our condenser', d: '0:37', img: thumbs[2] },
+    { t: 'One soft light is enough', d: '0:27', img: thumbs[3] },
+  ]
+  return (
+    <Section eyebrow="Exports" title="One recording, every format" sub="Render the full edit for YouTube and vertical Shorts for everywhere else, all from the same timeline.">
+      <div className="grid lg:grid-cols-[1.6fr_1fr_1fr_1fr] gap-4 items-end">
+        <figure className="card p-2.5">
+          <div className="relative rounded-lg overflow-hidden aspect-video bg-black"><img src={thumbs[0]} alt="" className="w-full h-full object-cover" /><span className="absolute top-2 left-2 rounded bg-black/60 px-1.5 py-0.5 text-[11px]">16:9</span></div>
+          <figcaption className="px-1 pt-2.5 pb-1"><div className="text-[14px] font-medium">Main edit</div><div className="text-[12.5px] text-fog-500">1080p · 3:03</div></figcaption>
+        </figure>
+        {shorts.map(s => (
+          <figure key={s.t} className="card p-2.5">
+            <div className="relative rounded-lg overflow-hidden aspect-[9/16] bg-black"><img src={s.img} alt="" className="w-full h-full object-cover" /><span className="absolute top-2 left-2 rounded bg-black/60 px-1.5 py-0.5 text-[11px]">9:16</span></div>
+            <figcaption className="px-1 pt-2.5 pb-1"><div className="text-[13.5px] font-medium leading-snug line-clamp-2">{s.t}</div><div className="text-[12.5px] text-fog-500 mt-0.5">Short · {s.d}</div></figcaption>
+          </figure>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
+/* ============ CTA ============ */
+function CTA() {
   const nav = useNavigate()
   return (
-    <section className="relative px-6 md:px-10 pb-32 max-w-[1240px] mx-auto">
-      <div className="relative overflow-hidden rounded-[36px] border border-ink-700 bg-[radial-gradient(80%_100%_at_70%_50%,#262B35,#16191F)] grid md:grid-cols-[1.1fr_1fr] items-center min-h-[480px]">
-        <Spotlight color="rgba(124,196,255,.10)" />
-        <div className="relative z-10 p-8 md:p-14">
-          <SplitText as="h2" text="Your next edit is one sentence away." className="font-display text-[40px] md:text-[60px] font-semibold tracking-[-0.04em] leading-[0.98] max-w-[12ch]" />
-          <p className="mt-5 text-fog-300 max-w-[40ch]">Open the demo episode and ask for an edit. Nothing to install, nothing to upload.</p>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Magnetic strength={0.5}><Button size="lg" variant="agent" onClick={() => nav('/editor')}>Open the editor <ArrowRight size={17} /></Button></Magnetic>
-            <Magnetic><Button size="lg" variant="secondary" onClick={() => nav('/pricing')}>See pricing</Button></Magnetic>
-          </div>
+    <section className="px-5 md:px-8 pb-24 max-w-[1160px] mx-auto">
+      <div className="relative overflow-hidden rounded-2xl border border-ink-700 bg-ink-900 px-6 py-14 md:py-16 text-center">
+        <div aria-hidden className="absolute left-1/2 -translate-x-1/2 bottom-[-200px] w-[700px] h-[320px] rounded-full bg-accent-500/15 blur-[100px]" />
+        <h2 className="relative text-[28px] md:text-[36px] font-semibold">Your next edit is one sentence away</h2>
+        <p className="relative mt-3 text-fog-400">Open the demo episode and ask for an edit. Nothing to install.</p>
+        <div className="relative mt-7 flex flex-wrap justify-center gap-3">
+          <Button size="lg" variant="agent" onClick={() => nav('/editor')}>Open the editor <ArrowRight size={16} /></Button>
+          <Button size="lg" variant="secondary" onClick={() => nav('/pricing')}>See pricing</Button>
         </div>
-        <Suspense fallback={<div className="h-[380px]" />}><GlassMark className="relative h-[380px] md:h-full md:min-h-[480px]" /></Suspense>
       </div>
     </section>
   )
 }
 
 export default function Landing() {
-  const loc = useLocation() as { state?: { to?: string } }
-  useEffect(() => {
-    if (loc.state?.to) setTimeout(() => { const el = document.getElementById(loc.state!.to!); const l = (window as any).__lenis; if (el) l ? l.scrollTo(el) : el.scrollIntoView() }, 600)
-  }, [])
   return (
     <MarketingLayout>
       <Hero />
-      <Asks />
-      <Story />
-      <Statement />
-      <Bento />
+      <Features />
+      <How />
+      <Principle />
       <Outputs />
-      <Numbers />
-      <FinalCTA />
+      <CTA />
     </MarketingLayout>
   )
 }

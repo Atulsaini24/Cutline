@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle, Clock, Film, LayoutGrid, List, Play, RotateCcw, Search, Trash2, UploadCloud } from 'lucide-react'
 import { toast } from 'sonner'
 import { useSession } from '../lib/session'
 import { mediaUrl, req, setPendingFile } from '../lib/api'
 import clsx from 'clsx'
-import { Button, Pill } from '../components/ui'
-import { Reveal, Tilt } from '../components/fx'
+import { Button, Pill, Segmented } from '../components/ui'
 import { AppShell } from '../components/site'
 import { frameCanvas } from '../lib/draw'
 import { SENTS, SRC_DUR } from '../lib/sample'
@@ -54,85 +52,70 @@ export default function Projects() {
     p.status === 'indexing' ? startUpload('Interview with Priya, raw.mov') : nav('/editor')
   }
 
+  const Status = ({ p }: { p: Proj }) => p.status === 'ready' ? <Pill tone="ok">Ready</Pill> : p.status === 'indexing' ? <Pill tone="agent">Indexing {p.progress}%</Pill> : p.status === 'exported' ? <Pill>Exported</Pill>
+    : <span className="inline-flex items-center gap-1 rounded-md px-1.5 py-px text-[11px] font-medium bg-coral-500/15 text-coral-400"><AlertTriangle size={11} />Failed</span>
+
   return (
     <AppShell title="Projects" actions={<>
       {mode !== 'online' && <Button size="sm" variant="ghost" icon={<RotateCcw size={14} />} onClick={() => reset()}>Reset demo</Button>}
       <Button size="sm" variant="agent" icon={<UploadCloud size={14} />} onClick={() => fileRef.current?.click()}>New project</Button>
     </>}>
-      <Reveal y={20}>
-        <label onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={onDrop} data-cursor="Upload"
-          className={clsx('relative flex flex-col md:flex-row md:items-center gap-5 rounded-3xl p-6 md:p-8 cursor-pointer overflow-hidden transition-colors', over ? 'bg-amber-400/10' : 'bg-ink-850 hover:bg-ink-800')}>
-          <svg className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden>
-            <motion.rect x="1" y="1" rx="24" style={{ width: 'calc(100% - 2px)', height: 'calc(100% - 2px)' }} fill="none" stroke={over ? '#F7BE4A' : '#3A404D'} strokeWidth="1.5" strokeDasharray="8 7"
-              animate={{ strokeDashoffset: [0, -60] }} transition={{ duration: over ? 1 : 4, repeat: Infinity, ease: 'linear' }} />
-          </svg>
-          <motion.span animate={{ y: over ? [0, -8, 0] : [0, -3, 0] }} transition={{ repeat: Infinity, duration: over ? 0.9 : 2.6 }}
-            className="w-16 h-16 rounded-2xl grid place-items-center bg-gradient-to-br from-amber-400/25 to-ink-750 text-amber-300 shrink-0"><UploadCloud size={28} /></motion.span>
-          <div>
-            <div className="font-display text-[22px] font-semibold tracking-tight">{over ? 'Drop to start uploading' : 'Start a new project'}</div>
-            <div className="text-fog-400 text-[14px] mt-1">Drop a video here. Long recordings are fine; uploads resume if your connection drops.</div>
-          </div>
-          <div className="md:ml-auto flex gap-2 flex-wrap relative">
-            <Button variant="primary" onClick={e => { e.preventDefault(); fileRef.current?.click() }}>Choose a video</Button>
-            <Button variant="secondary" icon={<Film size={15} />} onClick={e => { e.preventDefault(); startUpload('Episode 15, raw recording.mp4') }}>Use a sample</Button>
-          </div>
-          <input ref={fileRef} type="file" accept="video/*" hidden onChange={e => { const f = e.target.files?.[0]; if (f) startUpload(f.name, f.size, f); e.target.value = '' }} />
-        </label>
-      </Reveal>
+      <label onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={onDrop}
+        className={clsx('flex flex-col sm:flex-row sm:items-center gap-4 rounded-xl border border-dashed p-5 cursor-pointer transition-colors', over ? 'border-accent-400 bg-accent-400/5' : 'border-ink-600 bg-ink-900 hover:border-ink-500')}>
+        <span className="w-11 h-11 rounded-lg grid place-items-center bg-ink-800 text-accent-300 shrink-0"><UploadCloud size={20} /></span>
+        <div className="min-w-0">
+          <div className="text-[15px] font-medium">{over ? 'Drop to start uploading' : 'Drop a video here to start a new project'}</div>
+          <div className="text-fog-400 text-[13.5px] mt-0.5">Long recordings are fine. Uploads resume if your connection drops.</div>
+        </div>
+        <div className="sm:ml-auto flex gap-2 flex-wrap">
+          <Button size="sm" variant="secondary" icon={<Film size={14} />} onClick={e => { e.preventDefault(); startUpload('Episode 15, raw recording.mp4') }}>Use a sample</Button>
+          <Button size="sm" variant="primary" onClick={e => { e.preventDefault(); fileRef.current?.click() }}>Choose file</Button>
+        </div>
+        <input ref={fileRef} type="file" accept="video/*" hidden onChange={e => { const f = e.target.files?.[0]; if (f) startUpload(f.name, f.size, f); e.target.value = '' }} />
+      </label>
 
-      <div className="mt-10 flex flex-wrap items-center gap-3">
-        <div className="relative flex rounded-xl bg-ink-850 border border-ink-700 p-1">
-          {(['all', 'ready', 'indexing', 'exported'] as const).map(f => (
-            <button key={f} onClick={() => setFilter(f)} className={clsx('relative px-3.5 h-8 text-[13px] font-semibold capitalize z-10', filter === f ? 'text-ink-900' : 'text-fog-300')}>
-              {filter === f && <motion.span layoutId="proj-filter" className="absolute inset-0 -z-10 rounded-lg bg-fog-100" transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}{f}
+      <div className="mt-8 flex flex-wrap items-center gap-3">
+        <Segmented label="Filter projects" value={filter} onChange={setFilter} options={(['all', 'ready', 'indexing', 'exported'] as const).map(f => ({ id: f, label: f[0].toUpperCase() + f.slice(1) }))} />
+        <label className="flex items-center gap-2 h-9 rounded-lg bg-ink-850 border border-ink-700 px-3 focus-within:border-accent-400 flex-1 min-w-[180px] max-w-[300px]">
+          <Search size={15} className="text-fog-500" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search projects" className="bg-transparent outline-none text-[14px] flex-1 min-w-0 placeholder:text-fog-500" />
+        </label>
+        <div className="ml-auto"><Segmented label="View" size="sm" value={view} onChange={setView} options={[{ id: 'grid', label: <LayoutGrid size={15} aria-label="Grid view" /> }, { id: 'list', label: <List size={15} aria-label="List view" /> }]} /></div>
+      </div>
+
+      {view === 'grid' ? (
+        <div className="mt-6 grid sm:grid-cols-2 xl:grid-cols-3 gap-5">
+          {list.map(p => (
+            <div key={p.key} className="group relative rounded-xl border border-ink-700 bg-ink-900 hover:border-ink-500 transition-colors">
+              <button onClick={() => open(p)} className="w-full text-left">
+                <div className="relative aspect-video rounded-t-xl overflow-hidden bg-black">
+                  <img src={p.thumb} alt="" className={clsx('w-full h-full object-cover', p.status === 'indexing' && 'opacity-50 saturate-50')} />
+                  <span className="absolute inset-0 grid place-items-center bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity"><span className="w-11 h-11 rounded-full bg-white/95 text-ink-950 grid place-items-center"><Play size={17} fill="currentColor" /></span></span>
+                  {p.status === 'indexing' && <div className="absolute inset-x-3 bottom-3 h-1 rounded bg-black/50 overflow-hidden"><div className="h-full bg-accent-400 transition-[width] duration-700" style={{ width: `${p.progress}%` }} /></div>}
+                </div>
+                <div className="p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="text-[15px] font-medium leading-snug">{p.title}</div>
+                    <Status p={p} />
+                  </div>
+                  <div className="mt-1.5 text-[13px] text-fog-400 flex items-center gap-1.5"><Clock size={12} className="shrink-0" /><span className="truncate">{p.when} · {p.meta}</span></div>
+                </div>
+              </button>
+              {p.remote && <button aria-label={`Delete ${p.title}`} onClick={() => del(p)} className="absolute top-2.5 right-2.5 w-8 h-8 rounded-md bg-black/60 grid place-items-center text-fog-200 hover:text-coral-400 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"><Trash2 size={15} /></button>}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-6 rounded-xl border border-ink-700 divide-y divide-ink-700 overflow-hidden">
+          {list.map(p => (
+            <button key={p.key} onClick={() => open(p)} className="w-full grid grid-cols-[88px_1fr_auto] gap-4 items-center p-3 bg-ink-900 hover:bg-ink-850 text-left transition-colors">
+              <img src={p.thumb} alt="" className="w-[88px] aspect-video rounded-md object-cover" />
+              <div className="min-w-0"><div className="text-[14px] font-medium truncate">{p.title}</div><div className="text-[13px] text-fog-400 truncate">{p.when} · {p.meta}</div></div>
+              <Status p={p} />
             </button>
           ))}
         </div>
-        <label className="flex items-center gap-2 h-10 rounded-xl bg-ink-850 border border-ink-700 px-3 focus-within:border-sky-400 flex-1 min-w-[180px] max-w-[320px]">
-          <Search size={15} className="text-fog-400" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search projects" className="bg-transparent outline-none text-[14px] flex-1 min-w-0" />
-        </label>
-        <div className="ml-auto flex gap-1">
-          <button aria-label="Grid view" onClick={() => setView('grid')} className={clsx('w-9 h-9 grid place-items-center rounded-lg', view === 'grid' ? 'bg-ink-750 text-fog-100' : 'text-fog-400')}><LayoutGrid size={16} /></button>
-          <button aria-label="List view" onClick={() => setView('list')} className={clsx('w-9 h-9 grid place-items-center rounded-lg', view === 'list' ? 'bg-ink-750 text-fog-100' : 'text-fog-400')}><List size={16} /></button>
-        </div>
-      </div>
-
-      <motion.div layout className={clsx('mt-6', view === 'grid' ? 'grid sm:grid-cols-2 xl:grid-cols-3 gap-6' : 'grid gap-2')} style={{ perspective: 1200 }}>
-        <AnimatePresence mode="popLayout">
-          {list.map((p, i) => (
-            <motion.div key={p.key} layout initial={{ opacity: 0, y: 24, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, scale: .9 }} transition={{ duration: .45, delay: i * 0.05, ease: [.2, .8, .2, 1] }}>
-              {view === 'grid' ? (
-                <Tilt className="rounded-3xl">
-                  <button onClick={() => open(p)} data-cursor={p.status === 'indexing' ? 'Progress' : 'Open'} className="group w-full text-left rounded-3xl border border-ink-700 bg-ink-850 p-3 hover:border-ink-600 transition">
-                    <div className="relative aspect-video rounded-2xl overflow-hidden bg-black">
-                      <img src={p.thumb} alt="" className={clsx('w-full h-full object-cover transition duration-700 group-hover:scale-[1.06]', p.status === 'indexing' && 'opacity-50 saturate-50')} />
-                      <span className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent opacity-0 group-hover:opacity-100 transition" />
-                      {p.remote && <span role="button" tabIndex={0} aria-label={`Delete ${p.title}`} onClick={e => { e.stopPropagation(); del(p) }} className="absolute top-3 right-3 w-8 h-8 rounded-lg bg-black/60 backdrop-blur grid place-items-center text-fog-200 hover:text-coral-400 opacity-0 group-hover:opacity-100 transition"><Trash2 size={15} /></span>}
-                      <span className="absolute right-3 bottom-3 w-11 h-11 rounded-full bg-amber-400 text-ink-950 grid place-items-center translate-y-3 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition"><Play size={18} fill="currentColor" /></span>
-                      {p.status === 'indexing' && <div className="absolute inset-x-3 bottom-3 h-1.5 rounded bg-black/50 overflow-hidden"><motion.div className="h-full bg-amber-400" initial={{ width: 0 }} animate={{ width: `${p.progress}%` }} transition={{ duration: 1.2, delay: .4 }} /></div>}
-                    </div>
-                    <div className="px-1.5 pt-3.5 pb-1.5">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="font-display text-[17px] font-semibold tracking-tight leading-snug">{p.title}</div>
-                        {p.status === 'ready' && <Pill tone="ok">Ready</Pill>}{p.status === 'indexing' && <Pill tone="agent">{p.progress}%</Pill>}{p.status === 'exported' && <Pill>Exported</Pill>}{p.status === 'failed' && <span className="inline-flex items-center gap-1 rounded-full px-2 py-px text-[11px] font-bold bg-coral-500/15 text-coral-400"><AlertTriangle size={11} />Failed</span>}
-                      </div>
-                      <div className="mt-1.5 text-[13px] text-fog-400 flex items-center gap-1.5"><Clock size={13} />{p.when}, {p.meta}</div>
-                    </div>
-                  </button>
-                </Tilt>
-              ) : (
-                <button onClick={() => open(p)} className="w-full grid grid-cols-[96px_1fr_auto] gap-4 items-center rounded-2xl p-2 hover:bg-ink-850 text-left">
-                  <img src={p.thumb} alt="" className="w-24 aspect-video rounded-lg object-cover" />
-                  <div className="min-w-0"><div className="font-semibold truncate">{p.title}</div><div className="text-[13px] text-fog-400">{p.when}, {p.meta}</div></div>
-                  {p.status === 'ready' ? <Pill tone="ok">Ready</Pill> : p.status === 'indexing' ? <Pill tone="agent">{p.progress}%</Pill> : <Pill>Exported</Pill>}
-                </button>
-              )}
-            </motion.div>
-          ))}
-        </AnimatePresence>
-      </motion.div>
-      {!list.length && <div className="mt-10 text-center text-fog-400">{q ? `No projects match “${q}”. Clear the search or start a new project.` : 'No projects yet. Drop a video above to start one.'}</div>}
-      {mode !== 'online' && <p className="mt-10 text-[12.5px] text-fog-500">Offline demo. Start the backend and sign in to upload real videos.</p>}
+      )}
+      {!list.length && <div className="mt-10 text-center text-[14px] text-fog-400">{q ? `No projects match “${q}”.` : 'No projects yet. Drop a video above to start one.'}</div>}
     </AppShell>
   )
 }

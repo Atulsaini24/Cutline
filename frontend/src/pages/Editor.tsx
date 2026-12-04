@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { motion } from 'framer-motion'
 import { ArrowLeft, Check, CloudOff, Command, Loader2, Redo2, Undo2, Upload } from 'lucide-react'
 import { useSession } from '../lib/session'
 import { fillerOps, useEditor, usePlayback } from '../store/editor'
@@ -50,8 +49,6 @@ function usePlaybackLoop() {
     return () => cancelAnimationFrame(raf)
   }, [playing])
 }
-
-const panelAnim = (d: number, x: number) => ({ initial: { opacity: 0, x }, animate: { opacity: 1, x: 0 }, transition: { duration: .55, ease: [.2, .8, .2, 1], delay: d } })
 
 export default function Editor() {
   const nav = useNavigate()
@@ -123,19 +120,18 @@ export default function Editor() {
 
   const leftContent = { tx: <Transcript />, media: <MediaPanel />, caps: <CaptionsPanel /> }
   const rightContent = { agent: <AgentPanel />, hist: <HistoryPanel /> }
-  const histLabel = <span className="inline-flex items-center gap-1.5">History <motion.span key={log.length} initial={{ scale: 1.5 }} animate={{ scale: 1 }} className="rounded-full bg-ink-700 px-1.5 text-[10.5px] text-fog-300">{log.length}</motion.span></span>
+  const histLabel = <span className="inline-flex items-center gap-1.5">History <span className="rounded bg-ink-700 px-1.5 text-[10.5px] text-fog-300">{log.length}</span></span>
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="h-full flex flex-col bg-ink-900 overflow-hidden lg:overflow-hidden max-lg:overflow-y-auto max-lg:h-auto max-lg:min-h-full">
+    <div className="h-full flex flex-col bg-ink-950 overflow-hidden lg:overflow-hidden max-lg:overflow-y-auto max-lg:h-auto max-lg:min-h-full">
       {/* top bar */}
-      <motion.header initial={{ y: -20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ duration: .45 }}
-        className="flex items-center gap-2 px-3 h-14 border-b border-ink-700 bg-ink-850 shrink-0">
+      <header className="flex items-center gap-2 px-3 h-12 border-b border-ink-700 bg-ink-900 shrink-0">
         <IconButton label="Back to projects" onClick={() => nav('/projects')}><ArrowLeft size={17} /></IconButton>
         <input value={title} onChange={e => setTitle(e.target.value)} aria-label="Project name"
-          className="min-w-0 w-[min(340px,40vw)] bg-transparent rounded-md px-2 py-1 font-display font-semibold tracking-tight text-[16px] border border-transparent hover:border-ink-600 focus:border-sky-400 outline-none truncate" />
-        <motion.span key={cursor} initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className="hidden sm:inline text-[12.5px] text-fog-400 whitespace-nowrap">
+          className="min-w-0 w-[min(340px,40vw)] bg-transparent rounded-md px-2 py-1 font-medium text-[14px] border border-transparent hover:border-ink-600 focus:border-accent-400 outline-none truncate" />
+        <span className="hidden sm:inline text-[12px] text-fog-500 whitespace-nowrap">
           Version {cursor}{cursor < log.length ? ` of ${log.length}` : ''}
-        </motion.span>
+        </span>
         <span className="hidden md:inline-flex items-center gap-1.5 text-[12px] text-fog-500 whitespace-nowrap" title={projectId ? 'Every edit is validated and saved on the server' : 'Demo mode: edits are kept in this browser'}>
           {projectId ? (syncing ? <><Loader2 size={13} className="animate-spin" />Saving</> : <><Check size={13} className="text-jade-400" />Saved</>) : <><CloudOff size={13} />{mode === 'online' ? 'Demo, saved in this browser' : 'Offline demo'}</>}
         </span>
@@ -143,48 +139,49 @@ export default function Editor() {
           <IconButton label="Undo (⌘Z)" disabled={!cursor} onClick={undo}><Undo2 size={17} /></IconButton>
           <IconButton label="Redo (⇧⌘Z)" disabled={cursor >= log.length} onClick={redo}><Redo2 size={17} /></IconButton>
           <Button size="sm" variant="ghost" className="hidden md:inline-flex" icon={<Command size={14} />} onClick={() => setCmdOpen(true)}>Commands</Button>
-          <Button size="sm" variant="primary" icon={<Upload size={14} />} onClick={() => setExportOpen(true)}>Export</Button>
+          <span className="w-px h-5 bg-ink-700 mx-1 hidden md:block" />
+          <Button size="sm" variant="agent" icon={<Upload size={14} />} onClick={() => setExportOpen(true)}>Export</Button>
         </div>
-      </motion.header>
+      </header>
 
       {status !== 'ready' ? (
         <div className="flex-1 grid place-items-center p-10 text-center">
-          {status === 'loading' ? <div className="flex flex-col items-center gap-3 text-fog-400"><Loader2 className="animate-spin text-amber-400" size={28} />Opening the project…</div>
-            : <div><div className="font-display text-[22px] font-semibold">Can’t open this project yet</div><p className="text-fog-400 mt-2 max-w-[46ch]">{loadError}</p><div className="mt-5 flex gap-2 justify-center"><Button variant="primary" onClick={() => id && useEditor.getState().openRemote(id)}>Try again</Button><Link to="/projects" className="inline-flex items-center h-9 px-4 rounded-lg bg-ink-750 border border-ink-600 font-semibold text-sm">Projects</Link></div></div>}
+          {status === 'loading' ? <div className="flex flex-col items-center gap-3 text-fog-400"><Loader2 className="animate-spin text-accent-400" size={28} />Opening the project…</div>
+            : <div><div className="text-[18px] font-semibold">Can’t open this project yet</div><p className="text-fog-400 mt-2 max-w-[46ch]">{loadError}</p><div className="mt-5 flex gap-2 justify-center"><Button variant="primary" onClick={() => id && useEditor.getState().openRemote(id)}>Try again</Button><Link to="/projects" className="inline-flex items-center h-9 px-4 rounded-lg bg-ink-750 border border-ink-600 font-semibold text-sm">Projects</Link></div></div>}
         </div>
       ) : wide ? (
         <div className="flex-1 min-h-0 grid grid-cols-[minmax(300px,24vw)_minmax(0,1fr)_minmax(340px,26vw)]">
-          <motion.aside {...panelAnim(.1, -24)} className="min-h-0 flex flex-col border-r border-ink-700 bg-ink-850">
+          <aside className="min-h-0 flex flex-col border-r border-ink-700 bg-ink-900">
             <Tabs id="left" value={left} onChange={setLeft} tabs={[{ id: 'tx', label: 'Transcript' }, { id: 'media', label: 'Media' }, { id: 'caps', label: 'Captions' }]} />
             <div className="flex-1 min-h-0 overflow-y-auto">{leftContent[left]}</div>
-          </motion.aside>
-          <motion.main initial={{ opacity: 0, scale: .97 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: .6, delay: .05 }} className="min-h-0 min-w-0 flex flex-col p-5 bg-[radial-gradient(90%_70%_at_50%_40%,#1E222A,#14171D)]">
+          </aside>
+          <main className="min-h-0 min-w-0 flex flex-col p-4 bg-ink-950">
             <Preview />
             {seq !== 'main' && <div className="text-center mt-3"><Button size="sm" variant="ghost" onClick={() => { setSeq('main'); usePlayback.getState().setT(0) }}>Back to main edit</Button></div>}
-          </motion.main>
-          <motion.aside {...panelAnim(.15, 24)} className="min-h-0 flex flex-col border-l border-ink-700 bg-ink-850">
+          </main>
+          <aside className="min-h-0 flex flex-col border-l border-ink-700 bg-ink-900">
             <Tabs id="right" value={right} onChange={setRight} tabs={[{ id: 'agent', label: 'Edit with AI' }, { id: 'hist', label: histLabel }]} />
             <div className={right === 'agent' ? 'flex-1 min-h-0' : 'flex-1 min-h-0 overflow-y-auto'}>{rightContent[right]}</div>
-          </motion.aside>
+          </aside>
         </div>
       ) : (
         <div className="flex flex-col">
           <div className="h-[min(58vw,46vh)] flex p-3"><Preview /></div>
-          <div className="overflow-x-auto bg-ink-850">
+          <div className="overflow-x-auto bg-ink-900">
             <Tabs id="mobile" value={mobileTab} onChange={setMobileTab} tabs={[{ id: 'agent', label: 'Edit with AI' }, { id: 'tx', label: 'Transcript' }, { id: 'hist', label: histLabel }, { id: 'media', label: 'Media' }, { id: 'caps', label: 'Captions' }]} />
           </div>
-          <div className={`h-[52vh] bg-ink-850 ${mobileTab === 'agent' ? '' : 'overflow-y-auto'}`}>
+          <div className={`h-[52vh] bg-ink-900 ${mobileTab === 'agent' ? '' : 'overflow-y-auto'}`}>
             {mobileTab in leftContent ? leftContent[mobileTab as LeftTab] : rightContent[mobileTab as RightTab]}
           </div>
         </div>
       )}
 
-      {status === 'ready' && <motion.div initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ duration: .55, delay: .2, ease: [.2, .8, .2, 1] }} className="shrink-0">
+      {status === 'ready' && <div className="shrink-0">
         <Timeline />
-      </motion.div>}
+      </div>}
 
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} commands={commands} />
-    </motion.div>
+    </div>
   )
 }

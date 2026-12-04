@@ -32,7 +32,7 @@ export function HistoryPanel() {
             <motion.form initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden"
               onSubmit={e => { e.preventDefault(); if (naming.trim()) saveSnapshot(naming.trim()); setNaming(null) }}>
               <div className="flex gap-2 mt-3">
-                <input autoFocus value={naming} onChange={e => setNaming(e.target.value)} aria-label="Snapshot name" className="flex-1 h-8 rounded-lg bg-ink-800 border border-ink-600 px-2.5 text-[13px] outline-none focus:border-sky-400" />
+                <input autoFocus value={naming} onChange={e => setNaming(e.target.value)} aria-label="Snapshot name" className="flex-1 h-8 rounded-lg bg-ink-800 border border-ink-600 px-2.5 text-[13px] outline-none focus:border-accent-400" />
                 <Button size="sm" variant="primary" type="submit">Save</Button>
               </div>
             </motion.form>
@@ -42,7 +42,7 @@ export function HistoryPanel() {
         <div className="mt-2 grid gap-1">
           {snaps.map((s, i) => (
             <motion.div key={s.at} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} className="flex items-center gap-2 text-[13px] py-1">
-              <Bookmark size={14} className="text-amber-300" /><span className="flex-1 truncate">{s.name}</span><span className="text-fog-500 text-[12px]">v{s.v}</span>
+              <Bookmark size={14} className="text-accent-300" /><span className="flex-1 truncate">{s.name}</span><span className="text-fog-500 text-[12px]">v{s.v}</span>
               <Button size="sm" variant="ghost" onClick={() => restoreSnapshot(i)}>Restore</Button>
             </motion.div>
           ))}
@@ -62,7 +62,7 @@ export function HistoryPanel() {
                 <motion.div key={key} layout initial={{ opacity: 0, y: -10 }} animate={{ opacity: undone ? .45 : 1, y: 0 }} exit={{ opacity: 0 }}>
                   <div className={clsx('relative grid grid-cols-[30px_1fr_auto] items-center gap-2 px-4 py-2 text-[13px] hover:bg-ink-800 cursor-pointer', head && 'bg-ink-800')}
                     onClick={() => goto(last + 1)}>
-                    <span className={clsx('relative z-10 w-[11px] h-[11px] rounded-full ml-2 ring-4 ring-ink-850', isRun ? 'bg-amber-400' : 'bg-sky-400', head && 'scale-125')} />
+                    <span className={clsx('relative z-10 w-[11px] h-[11px] rounded-full ml-2 ring-4 ring-ink-850', isRun ? 'bg-accent-400' : 'bg-sky-400', head && 'scale-125')} />
                     <span className={clsx('truncate', rev && 'line-through text-fog-400')}>
                       {isRun ? `AI run ${g.runId!.replace('run', '')}: ${g.ops.length} edits` : g.ops[0].o.label}
                     </span>
@@ -119,7 +119,7 @@ export function MediaPanel() {
         <div className="grid grid-cols-3 gap-2">
           {stats.map(([n, l], i) => (
             <motion.div key={l} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * .05 }} className="rounded-lg bg-ink-800 p-2.5">
-              <div className="font-display text-[22px] font-semibold leading-none">{n}</div><div className="text-[11.5px] text-fog-400 mt-1">{l}</div>
+              <div className="text-[20px] font-semibold leading-none">{n}</div><div className="text-[11.5px] text-fog-400 mt-1">{l}</div>
             </motion.div>
           ))}
         </div>
@@ -129,7 +129,7 @@ export function MediaPanel() {
         <div className="grid grid-cols-2 gap-2.5">
           {BROLL.map(b => (
             <motion.button key={b.id} whileHover={{ y: -3 }} whileTap={{ scale: .97 }} disabled={seq !== 'main'} onClick={() => insert(b.id)}
-              className="group text-left rounded-xl bg-ink-800 p-1.5 disabled:opacity-40">
+              className="group text-left rounded-lg bg-ink-850 border border-ink-700 p-1.5 disabled:opacity-40">
               <div className="relative overflow-hidden rounded-lg"><img src={thumbs[b.id]} alt="" className="w-full aspect-video object-cover transition group-hover:scale-105" />
                 <span className="absolute inset-0 grid place-items-center bg-black/40 opacity-0 group-hover:opacity-100 transition text-[12px] font-semibold">Add at playhead</span></div>
               <div className="px-1 pt-1.5 text-[12px] font-semibold truncate">{b.name}</div>
@@ -176,7 +176,7 @@ export function CaptionsPanel() {
               <span className="pt-1.5 text-[11.5px] text-fog-500">{fmtShort(srcToTl(tl.v1, s.s))}{edited != null && <span className="block mt-1"><Pill tone="user">Edited</Pill></span>}</span>
               <textarea defaultValue={text} key={text} rows={1} aria-label={`Caption ${s.i + 1}`}
                 onBlur={e => { const v = e.target.value.trim(); if (v !== text) commit([{ type: 'captionEdit', author: 'user', label: `Edited caption “${v.slice(0, 28)}${v.length > 28 ? '…' : ''}”`, p: { sent: s.i, text: v } }]) }}
-                className="w-full resize-none rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-[13px] leading-snug hover:border-ink-600 focus:border-sky-400 focus:bg-ink-800 outline-none" style={{ fieldSizing: 'content' } as any} />
+                className="w-full resize-none rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-[13px] leading-snug hover:border-ink-600 focus:border-accent-400 focus:bg-ink-800 outline-none" style={{ fieldSizing: 'content' } as any} />
             </div>
           )
         })}

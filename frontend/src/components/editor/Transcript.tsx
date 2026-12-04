@@ -101,12 +101,12 @@ export default function Transcript() {
 
   return (
     <div className="relative">
-      <div className="sticky top-0 z-10 bg-ink-850/90 backdrop-blur border-b border-ink-700 px-3 min-h-12 py-2 flex items-center gap-2 text-[12.5px]">
+      <div className="sticky top-0 z-10 bg-ink-900/95 backdrop-blur border-b border-ink-700 px-3 min-h-11 py-2 flex items-center gap-2 text-[12.5px]">
         <AnimatePresence mode="wait" initial={false}>
           {isShort ? <motion.span key="short" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-fog-400">Showing what this Short keeps. Grey words are outside it.</motion.span>
           : find !== null ? (
             <motion.div key="find" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="flex items-center gap-2 w-full">
-              <label className="flex-1 flex items-center gap-2 h-8 rounded-lg bg-ink-800 border border-ink-600 px-2.5 focus-within:border-sky-400">
+              <label className="flex-1 flex items-center gap-2 h-8 rounded-md bg-ink-850 border border-ink-600 px-2.5 focus-within:border-accent-400">
                 <Search size={14} className="text-fog-400" /><input autoFocus value={find} onChange={e => setFind(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setFind(null); if (e.key === 'Enter') cutMatches() }} placeholder="Find words, e.g. “basically”" className="flex-1 min-w-0 bg-transparent outline-none text-[13px]" />
                 <span className="text-fog-500">{matches.length || ''}</span>
               </label>
@@ -122,17 +122,17 @@ export default function Transcript() {
             </motion.div>
           ) : (
             <motion.div key="legend" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} className="flex items-center gap-2 w-full text-fog-400">
-              <span className="flex items-center gap-1.5"><i className="w-2.5 h-[3px] rounded bg-amber-400" />AI</span>
+              <span className="flex items-center gap-1.5"><i className="w-2.5 h-[3px] rounded bg-accent-400" />AI</span>
               <span className="flex items-center gap-1.5"><i className="w-2.5 h-[3px] rounded bg-sky-400" />You</span>
               <div className="ml-auto flex gap-1">
-                {fillerCount > 0 && <motion.button initial={{ scale: .9 }} animate={{ scale: 1 }} onClick={() => commit(fillerOps().map(o => ({ ...o, label: `Removed ${fillerCount} filler words` })))} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-amber-400/12 text-amber-300 hover:bg-amber-400/20 font-semibold"><Sparkles size={13} />Remove {fillerCount} fillers</motion.button>}
+                {fillerCount > 0 && <motion.button initial={{ scale: .9 }} animate={{ scale: 1 }} onClick={() => commit(fillerOps().map(o => ({ ...o, label: `Removed ${fillerCount} filler words` })))} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-accent-400/10 text-accent-300 hover:bg-accent-400/20 font-medium"><Sparkles size={13} />Remove {fillerCount} fillers</motion.button>}
                 <button onClick={() => setFind('')} aria-label="Find in transcript (Ctrl/⌘ F)" title="Find in transcript (Ctrl/⌘ F)" className="w-7 h-7 grid place-items-center rounded-lg hover:bg-ink-750 text-fog-300"><Search size={14} /></button>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
       </div>
-      {segmentsOnly && <div className="mx-3 mt-3 rounded-lg bg-ink-800 px-3 py-2 text-[12.5px] text-fog-400">No word transcript yet: these are stretches of speech found between silences. {INDEX.note ? INDEX.note + ' ' : ''}Set up free transcription in <a href="#/settings" className="text-amber-300 hover:underline">Settings</a>, then re-index for word-level editing.<ReindexButton /></div>}
+      {segmentsOnly && <div className="mx-3 mt-3 rounded-md border border-ink-700 bg-ink-850 px-3 py-2 text-[12.5px] text-fog-400">No word transcript yet: these are stretches of speech found between silences. {INDEX.note ? INDEX.note + ' ' : ''}Set up free transcription in <a href="#/settings" className="text-accent-300 hover:underline">Settings</a>, then re-index for word-level editing.<ReindexButton /></div>}
       <div ref={box} className="px-4 pb-16 pt-2 select-text" onMouseUp={onUp} onDoubleClick={onDouble} onTouchEnd={e => setTimeout(() => onUp(e), 30)}>
         {SENTS.map((s, i) => {
           const gap = i > 0 ? s.s - SENTS[i - 1].e : 0
@@ -140,15 +140,15 @@ export default function Transcript() {
           const sp = speaker(s.spk)
           return (
             <div key={i}>
-              {gap > 1500 && <div className={clsx('flex items-center gap-2 my-1 text-[11.5px]', gapGone ? 'text-amber-400/80 line-through' : 'text-fog-500')}><span className="h-px flex-1 bg-ink-700" />Pause {secs(gap)}<span className="h-px flex-1 bg-ink-700" /></div>}
+              {gap > 1500 && <div className={clsx('flex items-center gap-2 my-1 text-[11.5px]', gapGone ? 'text-accent-400/80 line-through' : 'text-fog-500')}><span className="h-px flex-1 bg-ink-700" />Pause {secs(gap)}<span className="h-px flex-1 bg-ink-700" /></div>}
               <div className="py-2">
                 <div className="flex items-center gap-2 text-[12px] mb-0.5">
-                  <span className="font-bold" style={{ color: sp.color }}>{sp.name}</span>
-                  <span className="text-fog-500">{fmt(s.s)}</span>
+                  <span className="font-semibold" style={{ color: sp.color }}>{sp.name}</span>
+                  <span className="font-mono text-[11px] text-fog-500">{fmt(s.s)}</span>
                   {s.tag === 'retake' && <span className="rounded border border-ink-600 px-1.5 text-[10.5px] text-fog-400">Earlier take</span>}
                   {s.tag === 'preroll' && <span className="rounded border border-ink-600 px-1.5 text-[10.5px] text-fog-400">Before intro</span>}
                 </div>
-                <p className="text-[15px] leading-[1.75] text-fog-100">{s.w.map(w => <span key={w.i}><span data-w={w.i} className={classes[w.i]}>{w.text}</span> </span>)}</p>
+                <p className="text-[14.5px] leading-[1.75] text-fog-200">{s.w.map(w => <span key={w.i}><span data-w={w.i} className={classes[w.i]}>{w.text}</span> </span>)}</p>
               </div>
             </div>
           )
@@ -165,5 +165,5 @@ function ReindexButton() {
     setBusy(true)
     try { await req('POST', `/projects/${pid}/reindex`); nav('/upload', { state: { projectId: pid } }) }
     catch (e) { toast.error('Couldn’t re-index', { description: (e as Error).message }); setBusy(false) }
-  }} className="ml-1 font-semibold text-amber-300 hover:underline disabled:opacity-50">{busy ? 'Starting…' : 'Re-index now'}</button>
+  }} className="ml-1 font-semibold text-accent-300 hover:underline disabled:opacity-50">{busy ? 'Starting…' : 'Re-index now'}</button>
 }

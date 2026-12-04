@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowLeft, Check, Pause, Play, WifiOff } from 'lucide-react'
@@ -8,7 +8,6 @@ import { toast } from 'sonner'
 import { onEvent, pendingFile, req, setPendingFile, subscribe, uploadFile, type UploadHandle } from '../lib/api'
 import IngestDemo from './IngestDemo'
 
-const IndexingScene = lazy(() => import('../components/three/Scenes').then(m => ({ default: m.IndexingScene })))
 const STEPS: [string, string][] = [['probe', 'Reading the file'], ['proxy', 'Preview proxy'], ['audio', 'Audio and waveform'], ['silences', 'Pauses and silences'], ['scenes', 'Shot boundaries'], ['transcript', 'Transcript with word timings'], ['analysis', 'Filler words and repeated takes']]
 
 /** Real upload + indexing against the backend; falls back to the simulated flow offline. */
@@ -77,17 +76,17 @@ function RealIngest({ file, projectId: existing }: { file: File | null; projectI
 
   return (
     <motion.div {...pageMotion} className="min-h-full">
-      <header className="flex items-center gap-4 px-6 md:px-10 py-5 border-b border-ink-750">
+      <header className="flex items-center gap-4 px-6 md:px-10 py-5 border-b border-ink-700">
         <Button variant="ghost" size="sm" icon={<ArrowLeft size={15} />} onClick={() => nav('/projects')}>Projects</Button><Logo size={22} />
       </header>
       <main className="px-6 md:px-10 py-8 max-w-[1240px] mx-auto grid lg:grid-cols-[1fr_1.05fr] gap-8 items-start">
         <section>
-          <h1 className="font-display text-[30px] md:text-[38px] font-semibold tracking-[-0.03em] leading-tight break-words">{file?.name ?? title}</h1>
+          <h1 className="text-[26px] md:text-[30px] font-semibold leading-tight break-words">{file?.name ?? title}</h1>
           {file && <p className="text-fog-400 mt-1">{file.size >= 1024 ** 3 ? (file.size / 1024 ** 3).toFixed(2) + ' GB' : Math.max(1, Math.round(file.size / 1024 ** 2)) + ' MB'}, {parts.total || '…'} parts of 8 MB, three at a time</p>}
-          {file && <div className="mt-7 rounded-2xl border border-ink-700 bg-ink-850 p-5">
-            <div className="flex items-center justify-between"><h2 className="font-semibold">Upload</h2><span className="font-display text-[22px] font-semibold">{Math.round(upFrac * 100)}%</span></div>
+          {file && <div className="mt-7 rounded-xl border border-ink-700 bg-ink-900 p-5">
+            <div className="flex items-center justify-between"><h2 className="font-semibold">Upload</h2><span className="text-[22px] font-semibold">{Math.round(upFrac * 100)}%</span></div>
             <div className="grid gap-[3px] mt-4" style={{ gridTemplateColumns: `repeat(${Math.min(20, cells)}, minmax(0,1fr))` }}>
-              {Array.from({ length: cells }).map((_, k) => { const lo = Math.floor(k * (parts.total || 1) / cells); const on = parts.got.has(lo); return <motion.span key={k} className="aspect-square rounded-[3px]" animate={{ backgroundColor: on ? '#7CC4FF' : status.tone === 'error' ? '#4a2a2a' : '#2D323D' }} transition={{ duration: .25 }} /> })}
+              {Array.from({ length: cells }).map((_, k) => { const lo = Math.floor(k * (parts.total || 1) / cells); const on = parts.got.has(lo); return <motion.span key={k} className="aspect-square rounded-[3px]" animate={{ backgroundColor: on ? '#56CFE8' : status.tone === 'error' ? '#4a2a2a' : '#25252B' }} transition={{ duration: .25 }} /> })}
             </div>
             <div className="mt-4 flex items-center gap-2 flex-wrap">
               <AnimatePresence mode="wait"><motion.span key={status.text} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className={`text-[13.5px] ${status.tone === 'error' ? 'text-coral-400' : status.tone === 'ok' ? 'text-jade-400' : 'text-fog-300'}`}>{status.text}</motion.span></AnimatePresence>
@@ -97,7 +96,7 @@ function RealIngest({ file, projectId: existing }: { file: File | null; projectI
               </div>}
             </div>
           </div>}
-          <div className="mt-5 rounded-2xl border border-ink-700 bg-ink-850 p-5">
+          <div className="mt-5 rounded-xl border border-ink-700 bg-ink-900 p-5">
             <h2 className="font-semibold">Indexing on the server</h2>
             <p className="text-[13.5px] text-fog-400 mt-0.5">Transcription: {transcribeLabel(providers?.transcribe)}.</p>
             <ul className="mt-4 grid gap-3">
@@ -105,7 +104,7 @@ function RealIngest({ file, projectId: existing }: { file: File | null; projectI
                 const st = !uploaded || stepIdx < 0 ? 'wait' : i < stepIdx ? 'done' : i === stepIdx ? 'run' : 'wait'
                 return (
                   <li key={key} className="flex items-center gap-3">
-                    <span className="w-[18px] h-[18px] grid place-items-center">{st === 'done' ? <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} className="w-[18px] h-[18px] rounded-full bg-jade-500 grid place-items-center text-ink-900"><Check size={12} strokeWidth={3} /></motion.span> : st === 'run' ? <span className="w-4 h-4 rounded-full border-2 border-amber-400 border-r-transparent animate-spin" /> : <span className="w-3.5 h-3.5 rounded-full border-2 border-ink-600" />}</span>
+                    <span className="w-[18px] h-[18px] grid place-items-center">{st === 'done' ? <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} className="w-[18px] h-[18px] rounded-full bg-jade-500 grid place-items-center text-ink-900"><Check size={12} strokeWidth={3} /></motion.span> : st === 'run' ? <span className="w-4 h-4 rounded-full border-2 border-accent-400 border-r-transparent animate-spin" /> : <span className="w-3.5 h-3.5 rounded-full border-2 border-ink-600" />}</span>
                     <span className={`text-[14px] ${st === 'wait' ? 'text-fog-400' : 'text-fog-100'}`}>{label}</span>
                   </li>
                 )
@@ -119,14 +118,17 @@ function RealIngest({ file, projectId: existing }: { file: File | null; projectI
           </div>
         </section>
         <section className="lg:sticky lg:top-6">
-          <div className="relative rounded-3xl border border-ink-700 bg-[radial-gradient(70%_70%_at_50%_45%,#232833,#15181E)] overflow-hidden">
-            <Suspense fallback={<div className="aspect-[4/3.3]" />}><IndexingScene progress={overall} className="aspect-[4/3.3]" /></Suspense>
-            <div className="absolute left-5 top-4 text-[13px] text-fog-300"><div className="font-display text-[34px] font-semibold text-fog-100 leading-none">{Math.round(overall * 100)}%</div>{done ? 'Ready to edit' : uploaded ? STEPS[Math.max(0, stepIdx)]?.[1] ?? 'Queued' : 'Uploading'}</div>
+          <div className="rounded-xl border border-ink-700 bg-ink-900 p-5">
+            <div className="flex items-end justify-between gap-4">
+              <div><div className="text-[13px] text-fog-400">Overall progress</div><div className="mt-1 text-[36px] font-semibold leading-none">{Math.round(overall * 100)}%</div></div>
+              <div className="text-[13.5px] text-fog-300 text-right">{done ? 'Ready to edit' : uploaded ? STEPS[Math.max(0, stepIdx)]?.[1] ?? 'Queued' : 'Uploading'}</div>
+            </div>
+            <div className="mt-4 h-1.5 rounded-full bg-ink-700 overflow-hidden"><div className="h-full bg-accent-400 transition-[width] duration-500" style={{ width: `${Math.round(overall * 100)}%` }} /></div>
           </div>
-          <div className="mt-4 rounded-2xl border border-ink-700 bg-ink-850 p-4">
+          <div className="mt-4 rounded-xl border border-ink-700 bg-ink-900 p-4">
             <div className="text-[13px] font-semibold text-fog-300 mb-2">What we’re finding</div>
             <div className="grid gap-1.5 max-h-[220px] overflow-auto pr-1">
-              <AnimatePresence initial={false}>{feed.map(f => <motion.div key={f.id} layout initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className={`text-[13.5px] px-3 py-2 rounded-lg ${f.strong ? 'bg-amber-400/10 text-amber-200' : 'bg-ink-800 text-fog-200'}`}>{f.text}</motion.div>)}</AnimatePresence>
+              <AnimatePresence initial={false}>{feed.map(f => <motion.div key={f.id} layout initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className={`text-[13.5px] px-3 py-2 rounded-lg ${f.strong ? 'bg-accent-400/10 text-accent-200' : 'bg-ink-800 text-fog-200'}`}>{f.text}</motion.div>)}</AnimatePresence>
               {!feed.length && <div className="text-[13px] text-fog-500 px-1">Results appear here as each step finishes.</div>}
             </div>
             <div className="mt-4"><Button variant={done ? 'agent' : 'secondary'} disabled={!done || !pid} onClick={() => nav(`/editor/${pid}`)}>Open in editor</Button></div>

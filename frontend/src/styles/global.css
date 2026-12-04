@@ -5,51 +5,51 @@
 :root { color-scheme: dark; }
 html, body, #root { height: 100%; }
 body {
-  @apply bg-ink-900 text-fog-100 font-sans antialiased;
+  @apply bg-ink-950 text-fog-100 font-sans antialiased;
+  font-feature-settings: 'cv11', 'ss01', 'ss03';
   font-variant-numeric: tabular-nums;
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+h1, h2, h3, .font-display { letter-spacing: -0.02em; }
 /* implicit grid columns never grow past their container */
 .grid:not([class*="grid-cols"]) { grid-template-columns: minmax(0, 1fr); }
 
-::selection { background: rgba(247, 190, 74, .35); }
-:focus-visible { outline: 2px solid #7CC4FF; outline-offset: 2px; border-radius: 6px; }
+::selection { background: rgba(142, 128, 255, .35); }
+:focus-visible { outline: 2px solid #8E80FF; outline-offset: 2px; border-radius: 6px; }
 
-* { scrollbar-width: thin; scrollbar-color: #3A404D transparent; }
+* { scrollbar-width: thin; scrollbar-color: #323239 transparent; }
 *::-webkit-scrollbar { width: 8px; height: 8px; }
-*::-webkit-scrollbar-thumb { background: #3A404D; border-radius: 8px; }
+*::-webkit-scrollbar-thumb { background: #323239; border-radius: 8px; }
 
-/* film grain on marketing surfaces */
-.grain::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .07; mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+/* reusable surfaces */
+@layer components {
+  .card { @apply rounded-xl border border-ink-700 bg-ink-900; }
+  .input { @apply w-full h-10 rounded-lg border border-ink-600 bg-ink-850 px-3 text-[14px] text-fog-100 placeholder:text-fog-500 outline-none transition focus:border-accent-400 focus:ring-2 focus:ring-accent-400/20; }
+  .eyebrow { @apply text-[12px] font-medium uppercase tracking-[0.08em] text-fog-400; }
 }
 
-/* transcript word states: the strike is drawn as a growing line so cuts animate in */
-.word { border-radius: 4px; padding: 1px 1px; background-repeat: no-repeat; background-position: 0 58%; background-size: 0% 2px; transition: background-size .45s cubic-bezier(.2,.8,.2,1), color .3s, opacity .3s, background-color .2s; cursor: text; }
-.word.filler { text-decoration: underline dotted rgba(179,185,198,.6); text-underline-offset: 4px; }
-.word.cut { opacity: .55; background-size: 100% 2px; }
-.word.cut-agent { color: #F7BE4A; background-image: linear-gradient(#F7BE4A, #F7BE4A); }
-.word.cut-user { color: #7CC4FF; background-image: linear-gradient(#7CC4FF, #7CC4FF); }
-.word.cut-out { background-image: linear-gradient(#6B7282, #6B7282); color: #6B7282; }
-.word.pending { background-color: rgba(247,190,74,.16); box-shadow: inset 0 -2px 0 #F7BE4A; }
-.word.hl { background-color: rgba(247,190,74,.22); opacity: 1; }
-.word.selected { background-color: rgba(124,196,255,.25); }
-.word.found { background-color: rgba(124,196,255,.22); box-shadow: inset 0 -2px 0 #7CC4FF; }
-.word.now { background-color: #EEF0F5; color: #14171D; opacity: 1; }
+/* subtle dotted grid used behind the homepage hero */
+.bg-grid {
+  background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 40%, transparent 100%);
+}
 
-.hatch { background: repeating-linear-gradient(135deg, rgba(247,190,74,.6) 0 5px, rgba(247,190,74,.14) 5px 10px); }
+/* transcript word states */
+.word { border-radius: 4px; padding: 1px 1px; background-repeat: no-repeat; background-position: 0 58%; background-size: 0% 1.5px; transition: background-size .3s ease, color .2s, opacity .2s, background-color .15s; cursor: text; }
+.word:hover { background-color: rgba(255,255,255,.05); }
+.word.filler { text-decoration: underline dotted rgba(166,166,175,.6); text-underline-offset: 4px; }
+.word.cut { opacity: .5; background-size: 100% 1.5px; }
+.word.cut-agent { color: #B8AEFF; background-image: linear-gradient(#8E80FF, #8E80FF); }
+.word.cut-user { color: #9EE6F5; background-image: linear-gradient(#56CFE8, #56CFE8); }
+.word.cut-out { background-image: linear-gradient(#64646C, #64646C); color: #64646C; }
+.word.pending { background-color: rgba(142,128,255,.16); box-shadow: inset 0 -2px 0 #8E80FF; }
+.word.hl { background-color: rgba(142,128,255,.22); opacity: 1; }
+.word.selected { background-color: rgba(86,207,232,.22); }
+.word.found { background-color: rgba(86,207,232,.2); box-shadow: inset 0 -2px 0 #56CFE8; }
+.word.now { background-color: #EDEDF0; color: #0C0C0F; opacity: 1; }
+
+.hatch { background: repeating-linear-gradient(135deg, rgba(142,128,255,.55) 0 5px, rgba(142,128,255,.12) 5px 10px); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
-
-/* custom cursor replaces the native one on marketing and app pages */
-html.has-cursor body:not(.native-cursor), html.has-cursor body:not(.native-cursor) * { cursor: none !important; }
-
-/* animated conic border */
-@property --a { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-@keyframes spin-border { to { --a: 360deg; } }
-
-html.lenis, html.lenis body { height: auto; }
-.lenis.lenis-smooth { scroll-behavior: auto !important; }
-.lenis.lenis-smooth [data-lenis-prevent] { overscroll-behavior: contain; }

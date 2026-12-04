@@ -1,10 +1,8 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AnimatePresence, motion } from 'framer-motion'
-import { Check, Minus, Plus } from 'lucide-react'
+import { Check, ChevronDown } from 'lucide-react'
 import clsx from 'clsx'
-import { Button } from '../components/ui'
-import { Magnetic, Reveal, SplitText, Spotlight, Tilt } from '../components/fx'
+import { Button, Segmented } from '../components/ui'
 import { MarketingLayout } from '../components/site'
 import { useSession } from '../lib/session'
 
@@ -27,56 +25,41 @@ export default function Pricing() {
   const [open, setOpen] = useState<number | null>(0)
   return (
     <MarketingLayout>
-      <section className="relative pt-40 pb-20 px-6 md:px-10 overflow-hidden">
-        <Spotlight />
-        <div className="relative max-w-[1240px] mx-auto text-center">
-          <SplitText text="Pay for hours of footage, not for features" className="mx-auto font-display text-[42px] md:text-[72px] font-semibold tracking-[-0.04em] leading-[0.98] max-w-[15ch]" />
-          <Reveal delay={0.3}><p className="mt-5 text-fog-300 text-[17px] max-w-[52ch] mx-auto">Every plan includes the full editor, the review flow and unlimited undo.</p></Reveal>
-          <Reveal delay={0.4}>
-            <div className="mt-8 inline-flex items-center gap-1 rounded-2xl bg-ink-850 border border-ink-700 p-1">
-              {[false, true].map(y => (
-                <button key={String(y)} onClick={() => setYearly(y)} className={clsx('relative px-5 h-10 text-[14px] font-semibold z-10', yearly === y ? 'text-ink-900' : 'text-fog-300')}>
-                  {yearly === y && <motion.span layoutId="bill" className="absolute inset-0 -z-10 rounded-xl bg-fog-100" transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}
-                  {y ? 'Yearly' : 'Monthly'}{y && <span className="ml-2 text-[11.5px] text-jade-400">save 20%</span>}
-                </button>
-              ))}
-            </div>
-          </Reveal>
+      <section className="px-5 md:px-8 pt-20 md:pt-24 pb-16 max-w-[1160px] mx-auto">
+        <div className="text-center">
+          <h1 className="text-[36px] md:text-[52px] font-semibold leading-[1.08] tracking-[-0.03em]">Simple pricing</h1>
+          <p className="mt-4 text-fog-400 text-[17px] max-w-[52ch] mx-auto">Pay for hours of footage, not features. Every plan includes the full editor, review flow and unlimited undo.</p>
+          <div className="mt-8 inline-flex items-center gap-3">
+            <Segmented label="Billing period" value={yearly} onChange={setYearly} options={[{ id: false, label: 'Monthly' }, { id: true, label: 'Yearly' }]} />
+            <span className="text-[13px] text-jade-400">Save 20% yearly</span>
+          </div>
         </div>
-        <div className="relative max-w-[1240px] mx-auto mt-14 grid md:grid-cols-3 gap-5 items-stretch" style={{ perspective: 1400 }}>
-          {PLANS.map((p, i) => (
-            <Reveal key={p.id} delay={0.15 + i * 0.1} className="h-full">
-              <Tilt max={6} className={clsx('h-full rounded-[28px] p-[1px]', p.hot ? 'bg-[conic-gradient(from_var(--a),#F7BE4A,#7CC4FF,#F7BE4A)] [animation:spin-border_5s_linear_infinite]' : 'bg-ink-700')}>
-                <div className="h-full rounded-[27px] bg-ink-850 p-7 flex flex-col">
-                  <div className="flex items-center justify-between"><h3 className="font-display text-[22px] font-semibold">{p.name}</h3>{p.hot && <span className="rounded-full bg-amber-400 text-ink-950 text-[11.5px] font-bold px-2.5 py-0.5">Most picked</span>}</div>
-                  <p className="text-fog-400 text-[14px] mt-1">{p.d}</p>
-                  <div className="mt-6 flex items-end gap-1.5 h-[64px]">
-                    <span className="font-display text-[56px] font-semibold tracking-[-0.04em] leading-none">$</span>
-                    <AnimatePresence mode="popLayout"><motion.span key={yearly ? p.y : p.m} initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -30, opacity: 0 }} transition={{ type: 'spring', stiffness: 400, damping: 30 }} className="font-display text-[56px] font-semibold tracking-[-0.04em] leading-none">{yearly ? p.y : p.m}</motion.span></AnimatePresence>
-                    <span className="text-fog-400 text-[14px] mb-1.5">per month{p.m && yearly ? ', billed yearly' : ''}</span>
-                  </div>
-                  <ul className="mt-6 grid gap-2.5">{p.f.map(f => <li key={f} className="flex gap-2.5 text-[14px] text-fog-200"><Check size={17} className="text-jade-400 shrink-0 mt-0.5" />{f}</li>)}</ul>
-                  <div className="mt-auto pt-8"><Magnetic className="w-full"><Button className="w-full" size="lg" variant={p.hot ? 'agent' : 'secondary'} onClick={() => nav(user ? '/projects' : '/signin')}>{user ? 'Open projects' : p.cta}</Button></Magnetic></div>
-                </div>
-              </Tilt>
-            </Reveal>
+        <div className="mt-12 grid md:grid-cols-3 gap-4 items-stretch">
+          {PLANS.map(p => (
+            <div key={p.id} className={clsx('rounded-xl p-6 md:p-7 flex flex-col border', p.hot ? 'border-accent-400/60 bg-ink-900 shadow-glow' : 'border-ink-700 bg-ink-900')}>
+              <div className="flex items-center justify-between"><h3 className="text-[18px] font-semibold">{p.name}</h3>{p.hot && <span className="rounded-full bg-accent-500/15 text-accent-300 text-[12px] font-medium px-2.5 py-0.5">Most popular</span>}</div>
+              <p className="text-fog-400 text-[14px] mt-1">{p.d}</p>
+              <div className="mt-6 flex items-baseline gap-1.5">
+                <span className="text-[44px] font-semibold tracking-[-0.03em] leading-none">${yearly ? p.y : p.m}</span>
+                <span className="text-fog-400 text-[14px]">/ month</span>
+              </div>
+              <div className="text-[12.5px] text-fog-500 mt-1.5 h-4">{p.m && yearly ? `Billed yearly ($${p.y * 12})` : ''}</div>
+              <Button className="w-full mt-6" size="md" variant={p.hot ? 'agent' : 'secondary'} onClick={() => nav(user ? '/projects' : '/signin')}>{user ? 'Open projects' : p.cta}</Button>
+              <ul className="mt-6 pt-6 border-t border-ink-700 grid gap-3">{p.f.map(f => <li key={f} className="flex gap-2.5 text-[14px] text-fog-200"><Check size={16} className="text-accent-300 shrink-0 mt-0.5" />{f}</li>)}</ul>
+            </div>
           ))}
         </div>
       </section>
-      <section className="px-6 md:px-10 pb-32 max-w-[860px] mx-auto">
-        <SplitText as="h2" text="Questions" className="font-display text-[36px] md:text-[48px] font-semibold tracking-[-0.03em]" />
-        <div className="mt-8 grid gap-3">
+      <section className="px-5 md:px-8 pb-24 max-w-[760px] mx-auto">
+        <h2 className="text-[26px] md:text-[30px] font-semibold">Frequently asked questions</h2>
+        <div className="mt-6 divide-y divide-ink-700 border-y border-ink-700">
           {FAQ.map(([q, a], i) => (
-            <Reveal key={q} delay={i * 0.06}>
-              <div className="rounded-2xl border border-ink-700 bg-ink-850 overflow-hidden">
-                <button onClick={() => setOpen(open === i ? null : i)} className="w-full flex items-center justify-between gap-4 px-6 py-5 text-left font-semibold text-[16px]" aria-expanded={open === i}>
-                  {q}<motion.span animate={{ rotate: open === i ? 180 : 0 }}>{open === i ? <Minus size={18} /> : <Plus size={18} />}</motion.span>
-                </button>
-                <AnimatePresence initial={false}>
-                  {open === i && <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: .35, ease: [.2, .8, .2, 1] }}><p className="px-6 pb-5 text-fog-300 text-[15px] leading-relaxed">{a}</p></motion.div>}
-                </AnimatePresence>
-              </div>
-            </Reveal>
+            <div key={q}>
+              <button onClick={() => setOpen(open === i ? null : i)} className="w-full flex items-center justify-between gap-4 py-5 text-left font-medium text-[15.5px] hover:text-white" aria-expanded={open === i}>
+                {q}<ChevronDown size={18} className={clsx('shrink-0 text-fog-400 transition-transform', open === i && 'rotate-180')} />
+              </button>
+              {open === i && <p className="pb-5 -mt-1 text-fog-400 text-[15px] leading-relaxed">{a}</p>}
+            </div>
           ))}
         </div>
       </section>

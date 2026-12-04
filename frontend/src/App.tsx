@@ -1,8 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { Route, Routes, useLocation } from 'react-router-dom'
-import { AnimatePresence, MotionConfig } from 'framer-motion'
+import { MotionConfig } from 'framer-motion'
 import { Toaster } from 'sonner'
-import { Cursor, PageCut } from './components/fx'
 import { useSession } from './lib/session'
 import Landing from './pages/Landing'
 
@@ -16,18 +15,14 @@ const SignIn = lazy(() => import('./pages/SignIn'))
 const Share = lazy(() => import('./pages/Share'))
 const NotFound = lazy(() => import('./pages/NotFound'))
 
-const Loading = () => <div className="h-screen grid place-items-center"><span className="w-8 h-8 rounded-full border-2 border-amber-400 border-r-transparent animate-spin" /></div>
-const wrap = (el: JSX.Element) => <PageCut><Suspense fallback={<Loading />}>{el}</Suspense></PageCut>
+const Loading = () => <div className="h-screen grid place-items-center"><span className="w-6 h-6 rounded-full border-2 border-ink-600 border-t-accent-400 animate-spin" /></div>
+const wrap = (el: JSX.Element) => <Suspense fallback={<Loading />}>{el}</Suspense>
 
 export default function App() {
   const loc = useLocation()
-  const native = loc.pathname.startsWith('/editor')
-  useEffect(() => { document.body.classList.toggle('native-cursor', native) }, [native])
   useEffect(() => { useSession.getState().init() }, [])
   return (
     <MotionConfig reducedMotion="user">
-      {!native && <Cursor />}
-      <AnimatePresence mode="wait">
         <Routes location={loc} key={loc.pathname.startsWith('/editor') ? '/editor' : loc.pathname}>
           <Route path="/" element={wrap(<Landing />)} />
           <Route path="/pricing" element={wrap(<Pricing />)} />
@@ -41,8 +36,7 @@ export default function App() {
           <Route path="/share/:id" element={wrap(<Share />)} />
           <Route path="*" element={wrap(<NotFound />)} />
         </Routes>
-      </AnimatePresence>
-      <Toaster theme="dark" position="bottom-center" toastOptions={{ style: { background: '#252A33', border: '1px solid #3A404D', color: '#EEF0F5', fontFamily: 'Manrope, sans-serif' } }} />
+      <Toaster theme="dark" position="bottom-right" toastOptions={{ style: { background: '#16161A', border: '1px solid #323239', color: '#EDEDF0', fontFamily: 'Inter, sans-serif', fontSize: 13.5 } }} />
     </MotionConfig>
   )
 }
