@@ -27,7 +27,7 @@ export default function Pricing() {
     <MarketingLayout>
       <section className="px-5 md:px-8 pt-20 md:pt-24 pb-16 max-w-[1160px] mx-auto">
         <div className="text-center">
-          <h1 className="text-[36px] md:text-[52px] font-semibold leading-[1.08] tracking-[-0.03em]">Simple pricing</h1>
+          <h1 className="font-serif text-[48px] md:text-[80px] leading-[0.95]">Simple pricing</h1>
           <p className="mt-4 text-fog-400 text-[17px] max-w-[52ch] mx-auto">Pay for hours of footage, not features. Every plan includes the full editor, review flow and unlimited undo.</p>
           <div className="mt-8 inline-flex items-center gap-3">
             <Segmented label="Billing period" value={yearly} onChange={setYearly} options={[{ id: false, label: 'Monthly' }, { id: true, label: 'Yearly' }]} />
@@ -51,11 +51,11 @@ export default function Pricing() {
         </div>
       </section>
       <section className="px-5 md:px-8 pb-24 max-w-[760px] mx-auto">
-        <h2 className="text-[26px] md:text-[30px] font-semibold">Frequently asked questions</h2>
+        <h2 className="font-serif text-[34px] md:text-[44px] leading-none">Frequently asked questions</h2>
         <div className="mt-6 divide-y divide-ink-700 border-y border-ink-700">
           {FAQ.map(([q, a], i) => (
             <div key={q}>
-              <button onClick={() => setOpen(open === i ? null : i)} className="w-full flex items-center justify-between gap-4 py-5 text-left font-medium text-[15.5px] hover:text-white" aria-expanded={open === i}>
+              <button onClick={() => setOpen(open === i ? null : i)} className="w-full flex items-center justify-between gap-4 py-5 text-left font-medium text-[15.5px] hover:text-accent-400" aria-expanded={open === i}>
                 {q}<ChevronDown size={18} className={clsx('shrink-0 text-fog-400 transition-transform', open === i && 'rotate-180')} />
               </button>
               {open === i && <p className="pb-5 -mt-1 text-fog-400 text-[15px] leading-relaxed">{a}</p>}

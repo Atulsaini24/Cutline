@@ -35,7 +35,7 @@ export default function SignIn() {
       <main className="relative flex-1 grid place-items-center px-5 py-10">
         <div className="w-full max-w-[400px]">
           <div className="rounded-xl border border-ink-700 bg-ink-900 p-6 md:p-8 shadow-lift">
-            <h1 className="text-[24px] font-semibold">{mode === 'in' ? 'Sign in to Cutline' : 'Create your account'}</h1>
+            <h1 className="font-serif text-[34px] leading-none">{mode === 'in' ? 'Sign in to Cutline' : 'Create your account'}</h1>
             <p className="mt-1.5 text-[14px] text-fog-400">{mode === 'in' ? 'Welcome back. Your projects are waiting.' : 'Start editing in under a minute.'}</p>
             <div className="mt-5"><Segmented value={mode} onChange={setMode} options={[{ id: 'in', label: 'Sign in' }, { id: 'up', label: 'Create account' }]} /></div>
             <button onClick={() => { if (server) { setErr('Google sign-in needs OAuth credentials on the server. Use email for now.'); return } setBusy(true); setTimeout(() => nav('/projects'), 400) }} className="mt-5 w-full h-10 rounded-lg border border-ink-600 bg-ink-850 hover:bg-ink-800 flex items-center justify-center gap-2.5 text-[14px] font-medium transition-colors">

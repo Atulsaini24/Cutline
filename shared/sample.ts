@@ -53,7 +53,7 @@ export function buildSampleRaw(): RawIndex {
   })
   return {
     id: 'sample', duration: t + 1600, source: 'sample', words, sentenceStarts: starts, tags,
-    speakers: [{ id: 'M', name: 'Maya', color: '#E9B872' }, { id: 'D', name: 'Dev', color: '#5FD3A1' }],
+    speakers: [{ id: 'M', name: 'Maya', color: '#F2B05E' }, { id: 'D', name: 'Dev', color: '#5FBFB1' }],
     frames: [{ t: 30000, text: 'Two people at a desk, moving blankets on the wall, soft key light.' }],
     shortsHints: [
       { a: 8, b: 14, title: 'Your room is the biggest microphone you own', hook: '“Every flat wall is basically a mirror for sound.”', score: 92 },

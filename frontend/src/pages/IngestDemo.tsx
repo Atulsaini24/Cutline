@@ -95,7 +95,7 @@ export default function IngestDemo() {
       </header>
       <main className="px-6 md:px-10 py-8 max-w-[1240px] mx-auto grid lg:grid-cols-[1fr_1.05fr] gap-8 items-start">
         <section>
-          <h1 className="text-[26px] md:text-[30px] font-semibold leading-tight break-words">{name}</h1>
+          <h1 className="font-serif text-[34px] md:text-[42px] leading-[1.05] break-words">{name}</h1>
           <p className="text-fog-400 mt-1">{gb >= 1 ? gb.toFixed(1) + ' GB' : Math.round(size / 1024 ** 2) + ' MB'}, sent in {PARTS} parts straight to storage</p>
 
           <div className="mt-7 rounded-xl border border-ink-700 bg-ink-900 p-5">
@@ -106,7 +106,7 @@ export default function IngestDemo() {
             <div className="grid grid-cols-20 gap-[3px] mt-4" style={{ gridTemplateColumns: 'repeat(20, minmax(0, 1fr))' }}>
               {Array.from({ length: PARTS }).map((_, k) => (
                 <motion.span key={k} className="aspect-square rounded-[3px]"
-                  animate={{ backgroundColor: failed === k ? '#F0675A' : k < done ? '#56CFE8' : '#25252B', scale: k === done - 1 ? [1, 1.35, 1] : 1 }}
+                  animate={{ backgroundColor: failed === k ? '#E5484D' : k < done ? '#F3EADB' : '#1E3439', scale: k === done - 1 ? [1, 1.35, 1] : 1 }}
                   transition={{ duration: 0.25 }} />
               ))}
             </div>

@@ -58,7 +58,7 @@ export function ExportBody({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="p-6">
-      <h2 className="text-[18px] font-semibold">{phase === 'done' ? 'Your renders are ready' : 'Export'}</h2>
+      <h2 className="font-serif text-[26px] leading-none">{phase === 'done' ? 'Your renders are ready' : 'Export'}</h2>
       <p className="text-[13.5px] text-fog-400 mt-1">
         {phase === 'pick' ? (projectId ? 'Rendered on the server from the current version. Each render is split into segments that run in parallel.' : 'Demo mode simulates the render. Run the backend to produce real files.')
           : phase === 'run' ? `Rendering version ${cursor}. You can keep editing meanwhile.` : `Rendered from version ${cursor}.`}
@@ -82,7 +82,7 @@ export function ExportBody({ onClose }: { onClose: () => void }) {
                 </div>}
               </div>
               {phase !== 'pick' && <div className="grid gap-[3px] mt-3" style={{ gridTemplateColumns: `repeat(${j.segs.length},1fr)` }}>
-                {j.segs.map((s, k) => <motion.span key={k} className="h-2 rounded-sm" animate={{ backgroundColor: s === 2 ? '#38B984' : s === 1 ? '#8E80FF' : '#2D323D', opacity: s === 1 ? [.5, 1, .5] : 1 }} transition={s === 1 ? { opacity: { repeat: Infinity, duration: .8 } } : { duration: .2 }} />)}
+                {j.segs.map((s, k) => <motion.span key={k} className="h-2 rounded-sm" animate={{ backgroundColor: s === 2 ? '#5DB570' : s === 1 ? '#FF7B3D' : '#2A444A', opacity: s === 1 ? [.5, 1, .5] : 1 }} transition={s === 1 ? { opacity: { repeat: Infinity, duration: .8 } } : { duration: .2 }} />)}
               </div>}
             </motion.div>
           )

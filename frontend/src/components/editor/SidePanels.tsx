@@ -153,7 +153,7 @@ export function CaptionsPanel() {
         <label className="flex items-center gap-2.5 text-[13.5px] font-semibold cursor-pointer">
           <button role="switch" aria-checked={tl.cap.on} onClick={() => commit([{ type: 'captionsOn', author: 'user', label: tl.cap.on ? 'Turned captions off' : 'Turned captions on', p: { on: !tl.cap.on } }])}
             className={clsx('relative w-9 h-5 rounded-full transition', tl.cap.on ? 'bg-jade-500' : 'bg-ink-600')}>
-            <motion.span layout className="absolute top-0.5 w-4 h-4 rounded-full bg-white" style={{ left: tl.cap.on ? 18 : 2 }} />
+            <motion.span layout className="absolute top-0.5 w-4 h-4 rounded-full bg-fog-100" style={{ left: tl.cap.on ? 18 : 2 }} />
           </button>
           Captions
         </label>

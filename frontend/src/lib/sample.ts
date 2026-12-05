@@ -28,7 +28,7 @@ export function loadIndex(raw: RawIndex) {
 export const SAMPLE_RAW = buildSampleRaw()
 loadIndex(SAMPLE_RAW)
 export const isSample = () => INDEX?.source === 'sample'
-export const speaker = (id: string) => SPEAKERS[id] ?? { name: id, color: '#B3B9C6' }
+export const speaker = (id: string) => SPEAKERS[id] ?? { name: id, color: '#B3AA9A' }
 
 export interface BrollAsset { id: string; name: string; dur: number }
 export const BROLL: BrollAsset[] = [

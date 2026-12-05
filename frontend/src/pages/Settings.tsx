@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
 import clsx from 'clsx'
-import { Check, ChevronDown, Copy, Cpu, ExternalLink, KeyRound, Mic, Sparkles, X } from 'lucide-react'
+import { Check, ChevronDown, Copy, Cpu, ExternalLink, Gem, KeyRound, Mic, X } from 'lucide-react'
 import { useSession, transcribeLabel } from '../lib/session'
 import { req } from '../lib/api'
 import { Button, Modal, Segmented } from '../components/ui'
@@ -11,8 +11,8 @@ import { AppShell } from '../components/site'
 
 function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
-    <button role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} className={clsx('relative w-11 h-6 rounded-full transition-colors shrink-0', on ? 'bg-accent-500' : 'bg-ink-600')}>
-      <span className="absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-[left] duration-150" style={{ left: on ? 22 : 2 }} />
+    <button role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} className={clsx('relative w-11 h-6 rounded-full transition-colors shrink-0', on ? 'bg-accent-400' : 'bg-ink-600')}>
+      <span className="absolute top-0.5 w-5 h-5 rounded-full bg-fog-100 shadow transition-[left] duration-150" style={{ left: on ? 22 : 2 }} />
     </button>
   )
 }
@@ -32,7 +32,7 @@ const Field = ({ label, ...p }: { label: string } & React.InputHTMLAttributes<HT
 
 /* ---------------- free AI setup guide ---------------- */
 const GUIDES = {
-  gemini: { name: 'Google Gemini', tag: 'Recommended', icon: Sparkles, url: 'https://aistudio.google.com/apikey', urlLabel: 'Get a free key at Google AI Studio',
+  gemini: { name: 'Google Gemini', tag: 'Recommended', icon: Gem, url: 'https://aistudio.google.com/apikey', urlLabel: 'Get a free key at Google AI Studio',
     steps: ['Sign in with any Google account and create an API key. No card needed.', 'Paste it into backend/.env and restart the server.'],
     env: 'GEMINI_API_KEY=paste-your-key-here', why: 'Big free context window, so whole transcripts fit. Best quality for the edit agent.' },
   groq: { name: 'Groq', tag: 'Fast, also transcribes', icon: Mic, url: 'https://console.groq.com/keys', urlLabel: 'Get a free key at console.groq.com',
@@ -187,7 +187,7 @@ export default function Settings() {
         <Card title="How the AI edits" i={2} sub="Both the AI agent and the built-in planner follow these.">
           <Row t="How hard to cut" d={label}>
             <div className="w-full sm:w-56">
-              <input type="range" min={0} max={100} value={aggr} onChange={e => touch(setAggr)(+e.target.value)} aria-label="Cutting strength" className="w-full accent-[#8E80FF]" />
+              <input type="range" min={0} max={100} value={aggr} onChange={e => touch(setAggr)(+e.target.value)} aria-label="Cutting strength" className="w-full accent-[#FF7B3D]" />
               <div className="flex justify-between text-[11.5px] text-fog-500"><span>Gentle</span><span>Tight</span></div>
             </div>
           </Row>

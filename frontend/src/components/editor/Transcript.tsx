@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { RotateCcw, Scissors, Search, Sparkles, X } from 'lucide-react'
+import { RotateCcw, Scissors, Search, X } from 'lucide-react'
 import clsx from 'clsx'
 import { fillerOps, pendingItems, useEditor, usePlayback } from '../../store/editor'
 import { INDEX, SENTS, speaker, WORDS } from '../../lib/sample'
@@ -101,7 +101,7 @@ export default function Transcript() {
 
   return (
     <div className="relative">
-      <div className="sticky top-0 z-10 bg-ink-900/95 backdrop-blur border-b border-ink-700 px-3 min-h-11 py-2 flex items-center gap-2 text-[12.5px]">
+      <div className="sticky top-0 z-10 bg-ink-900 border-b border-ink-700 px-3 min-h-11 py-2 flex items-center gap-2 text-[12.5px]">
         <AnimatePresence mode="wait" initial={false}>
           {isShort ? <motion.span key="short" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-fog-400">Showing what this Short keeps. Grey words are outside it.</motion.span>
           : find !== null ? (
@@ -125,7 +125,7 @@ export default function Transcript() {
               <span className="flex items-center gap-1.5"><i className="w-2.5 h-[3px] rounded bg-accent-400" />AI</span>
               <span className="flex items-center gap-1.5"><i className="w-2.5 h-[3px] rounded bg-sky-400" />You</span>
               <div className="ml-auto flex gap-1">
-                {fillerCount > 0 && <motion.button initial={{ scale: .9 }} animate={{ scale: 1 }} onClick={() => commit(fillerOps().map(o => ({ ...o, label: `Removed ${fillerCount} filler words` })))} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-accent-400/10 text-accent-300 hover:bg-accent-400/20 font-medium"><Sparkles size={13} />Remove {fillerCount} fillers</motion.button>}
+                {fillerCount > 0 && <motion.button initial={{ scale: .9 }} animate={{ scale: 1 }} onClick={() => commit(fillerOps().map(o => ({ ...o, label: `Removed ${fillerCount} filler words` })))} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-accent-400/10 text-accent-300 hover:bg-accent-400/20 font-medium"><Scissors size={13} />Remove {fillerCount} fillers</motion.button>}
                 <button onClick={() => setFind('')} aria-label="Find in transcript (Ctrl/⌘ F)" title="Find in transcript (Ctrl/⌘ F)" className="w-7 h-7 grid place-items-center rounded-lg hover:bg-ink-750 text-fog-300"><Search size={14} /></button>
               </div>
             </motion.div>

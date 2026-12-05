@@ -81,7 +81,7 @@ function RealIngest({ file, projectId: existing }: { file: File | null; projectI
       </header>
       <main className="px-6 md:px-10 py-8 max-w-[1240px] mx-auto grid lg:grid-cols-[1fr_1.05fr] gap-8 items-start">
         <section>
-          <h1 className="text-[26px] md:text-[30px] font-semibold leading-tight break-words">{file?.name ?? title}</h1>
+          <h1 className="font-serif text-[34px] md:text-[42px] leading-[1.05] break-words">{file?.name ?? title}</h1>
           {file && <p className="text-fog-400 mt-1">{file.size >= 1024 ** 3 ? (file.size / 1024 ** 3).toFixed(2) + ' GB' : Math.max(1, Math.round(file.size / 1024 ** 2)) + ' MB'}, {parts.total || '…'} parts of 8 MB, three at a time</p>}
           {file && <div className="mt-7 rounded-xl border border-ink-700 bg-ink-900 p-5">
             <div className="flex items-center justify-between"><h2 className="font-semibold">Upload</h2><span className="text-[22px] font-semibold">{Math.round(upFrac * 100)}%</span></div>

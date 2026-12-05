@@ -19,7 +19,7 @@ const Wave = memo(function Wave({ s, e, w }: { s: number; e: number; w: number }
     const W = Math.max(2, Math.min(Math.round(w), 4000)), H = 40, dpr = Math.min(devicePixelRatio || 1, 2)
     cv.width = W * dpr; cv.height = H * dpr
     const c = cv.getContext('2d')!; c.scale(dpr, dpr)
-    const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(160,240,205,.95)'); g.addColorStop(1, 'rgba(95,211,161,.55)'); c.fillStyle = g
+    const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(243,234,219,.8)'); g.addColorStop(1, 'rgba(95,191,177,.45)'); c.fillStyle = g
     for (let x = 0; x < W; x += 2) { const ms = s + (x / W) * (e - s); const a = amp(ms) * (H / 2 - 3); c.fillRect(x, H / 2 - a, 1.3, a * 2) }
   }, [s, e, w])
   return <canvas ref={ref} className="absolute inset-0 w-full h-full" />
@@ -41,8 +41,8 @@ function Playhead({ pxs, scroller }: { pxs: number; scroller: React.RefObject<HT
   return (<>
     <div ref={skim} className="absolute top-0 bottom-0 left-0 z-20 pointer-events-none w-px bg-fog-100/50 opacity-0" />
     <div ref={ref} className="absolute top-0 bottom-0 left-0 z-20 pointer-events-none will-change-transform">
-      <div className="absolute top-0 bottom-0 -left-px w-0.5 bg-coral-500 shadow-[0_0_12px_rgba(240,103,90,.6)]" />
-      <div className="absolute top-0 -left-[7px] w-3.5 h-4 bg-coral-500" style={{ clipPath: 'polygon(0 0,100% 0,100% 60%,50% 100%,0 60%)' }} />
+      <div className="absolute top-0 bottom-0 -left-px w-0.5 bg-accent-500" />
+      <div className="absolute top-0 -left-[7px] w-3.5 h-4 bg-accent-500" style={{ clipPath: 'polygon(0 0,100% 0,100% 60%,50% 100%,0 60%)' }} />
     </div>
   </>)
 }
@@ -248,7 +248,7 @@ export default function Timeline() {
         <span className="hidden lg:inline text-[12px] text-fog-500 ml-2 truncate max-w-[46ch]">{info}</span>
         <div className="ml-auto flex items-center gap-1.5">
           <IconButton label="Zoom out" onClick={() => setZoom(z => Math.max(0, z - 20))}><Minus size={15} /></IconButton>
-          <input type="range" min={0} max={100} value={zoom} onChange={e => setZoom(+e.target.value)} aria-label="Zoom" className="w-24 accent-[#8E80FF]" />
+          <input type="range" min={0} max={100} value={zoom} onChange={e => setZoom(+e.target.value)} aria-label="Zoom" className="w-24 accent-[#FF7B3D]" />
           <IconButton label="Zoom in (Ctrl/⌘ + scroll)" onClick={() => setZoom(z => Math.min(100, z + 20))}><Plus size={15} /></IconButton>
         </div>
       </div>
@@ -275,7 +275,7 @@ export default function Timeline() {
                   const a = srcToTl(ranges, b.anchor); const asset = BROLL.find(x => x.id === b.asset)
                   return (
                     <motion.div key={b.id} data-broll={b.id} layout transition={spring} initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: .8 }}
-                      className={clsx('absolute top-1 bottom-1 rounded px-2 text-[11px] font-medium flex items-center truncate cursor-grab active:cursor-grabbing bg-ink-600 border border-ink-500 text-fog-100', sel?.kind === 'broll' && sel.id === b.id && 'ring-2 ring-white')}
+                      className={clsx('absolute top-1 bottom-1 rounded px-2 text-[11px] font-medium flex items-center truncate cursor-grab active:cursor-grabbing bg-ink-600 border border-ink-500 text-fog-100', sel?.kind === 'broll' && sel.id === b.id && 'ring-2 ring-fog-100')}
                       style={{ left: a * k, width: b.dur * k }}>{asset?.name ?? 'B-roll'}</motion.div>
                   )
                 })}
@@ -292,13 +292,13 @@ export default function Timeline() {
                   return (
                     <motion.div key={c.iv.s} data-clip={c.idx} layout={!drag} transition={spring}
                       initial={{ opacity: 0, scaleY: .6 }} animate={{ opacity: 1, scaleY: 1 }} exit={{ opacity: 0, scaleY: .3, transition: { duration: .25 } }}
-                      className={clsx('group absolute top-1 bottom-1 rounded-md overflow-hidden cursor-pointer text-white', isSelected(c.iv) && !isShort ? 'ring-2 ring-fog-100' : 'ring-1 ring-inset ring-white/10')}
-                      style={{ left: left * k, width: Math.max(w * k, 2), background: `linear-gradient(180deg, ${color}55, ${color}30)`, boxShadow: `inset 0 2px 0 ${color}` }}>
+                      className={clsx('group absolute top-1 bottom-1 rounded-md overflow-hidden cursor-pointer text-fog-100', isSelected(c.iv) && !isShort ? 'ring-2 ring-fog-100' : 'ring-1 ring-inset ring-fog-100/10')}
+                      style={{ left: left * k, width: Math.max(w * k, 2), background: `linear-gradient(180deg, ${color}33, ${color}1F)`, boxShadow: `inset 0 2px 0 ${color}` }}>
                       <span className="absolute inset-x-2 top-2 text-[11.5px] font-medium truncate pointer-events-none">{c.words || 'Room tone'}</span>
                       {w * k > 60 && <span className="absolute left-2 bottom-1.5 text-[10.5px] opacity-80 pointer-events-none">{secs(w)}</span>}
                       {!isShort && w * k > 24 && <>
-                        <span data-handle="l" className="absolute left-0 inset-y-0 w-2.5 cursor-ew-resize group-hover:bg-white/25 transition" />
-                        <span data-handle="r" className="absolute right-0 inset-y-0 w-2.5 cursor-ew-resize group-hover:bg-white/25 transition" />
+                        <span data-handle="l" className="absolute left-0 inset-y-0 w-2.5 cursor-ew-resize group-hover:bg-fog-100/15 transition" />
+                        <span data-handle="r" className="absolute right-0 inset-y-0 w-2.5 cursor-ew-resize group-hover:bg-fog-100/15 transition" />
                       </>}
                     </motion.div>
                   )
@@ -307,20 +307,20 @@ export default function Timeline() {
               {!isShort && clips.map(c => c.idx > 0 && c.leftBy && !c.leftBy.split ? (
                 <motion.button key={'seam' + c.iv.s} data-seam={c.idx} layout={!drag} transition={spring} title={`Cut by ${runLabel(c.leftBy.runId)}. Click to see what was removed.`}
                   initial={{ scaleY: 0 }} animate={{ scaleY: 1, opacity: hlRun && c.leftBy.runId !== hlRun ? .35 : 1 }} whileHover={{ scaleX: 2.2 }}
-                  className={clsx('absolute -top-0.5 -bottom-0.5 z-10 rounded-full', c.leftBy.author === 'agent' ? 'bg-accent-400' : 'bg-sky-400', hlRun && c.leftBy.runId === hlRun ? 'w-[5px] -ml-[2.5px] shadow-glow animate-pulse' : 'w-[4px] -ml-[2px]')}
+                  className={clsx('absolute -top-0.5 -bottom-0.5 z-10 rounded-full', c.leftBy.author === 'agent' ? 'bg-accent-400' : 'bg-sky-400', hlRun && c.leftBy.runId === hlRun ? 'w-[5px] -ml-[2.5px] shadow-glow' : 'w-[4px] -ml-[2px]')}
                   style={{ left: c.left * k }} />
               ) : null)}
               <AnimatePresence>
                 {pend.map((x, i) => { const a = srcToTl(ranges, x.s), b = srcToTl(ranges, x.e); if (b <= a) return null
                   return <motion.div key={'p' + x.s} initial={{ opacity: 0, scaleY: 0 }} animate={{ opacity: 1, scaleY: 1 }} exit={{ opacity: 0 }} transition={{ delay: Math.min(i * 0.03, .6) }} className="absolute top-0 bottom-0 z-10 hatch rounded border border-accent-400 pointer-events-none" style={{ left: a * k, width: Math.max((b - a) * k, 3) }} /> })}
               </AnimatePresence>
-              {drag?.snapAt != null && <div className="absolute -top-2 -bottom-[120px] z-30 w-px bg-accent-300 pointer-events-none shadow-[0_0_8px_#8E80FF]" style={{ left: (clips[drag.idx].left + (drag.snapAt - clips[drag.idx].iv.s)) * k }} />}
+              {drag?.snapAt != null && <div className="absolute -top-2 -bottom-[120px] z-30 w-px bg-accent-400 pointer-events-none" style={{ left: (clips[drag.idx].left + (drag.snapAt - clips[drag.idx].iv.s)) * k }} />}
             </div>
 
             <div className="relative border-b border-ink-700/60 bg-transparent" style={{ height: 46 }}>
               <AnimatePresence initial={false}>
                 {clips.map(c => { const d = drag && drag.idx === c.idx ? drag : null; const left = d ? c.left + (d.s - c.iv.s) : c.left; const w = d ? d.e - d.s : c.d
-                  return <motion.div key={c.iv.s} layout={!drag} transition={spring} exit={{ opacity: 0 }} className="absolute top-1 bottom-1 rounded overflow-hidden bg-[#10261F] ring-1 ring-inset ring-white/5" style={{ left: left * k, width: Math.max(w * k, 2) }}><Wave s={d ? d.s : c.iv.s} e={d ? d.e : c.iv.e} w={Math.max(w * k, 2)} /></motion.div> })}
+                  return <motion.div key={c.iv.s} layout={!drag} transition={spring} exit={{ opacity: 0 }} className="absolute top-1 bottom-1 rounded overflow-hidden bg-ink-850 ring-1 ring-inset ring-ink-700" style={{ left: left * k, width: Math.max(w * k, 2) }}><Wave s={d ? d.s : c.iv.s} e={d ? d.e : c.iv.e} w={Math.max(w * k, 2)} /></motion.div> })}
               </AnimatePresence>
             </div>
             <div className="relative border-b border-ink-700/60 bg-transparent" style={{ height: 30 }}>
@@ -357,7 +357,7 @@ export default function Timeline() {
               <div className="mt-1 text-[14px] leading-snug">“{snippet(pop.g.s, pop.g.e)}”</div>
               <div className="text-[12px] text-fog-400 mt-0.5">{secs(pop.g.e - pop.g.s)} from {fmt(pop.g.s)} in the source</div>
               <div className="mt-3 flex gap-2">
-                <button onClick={() => restoreGap(seamPop.idx)} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-accent-500 hover:bg-accent-400 text-white text-[13px] font-medium"><RotateCcw size={14} />Restore</button>
+                <button onClick={() => restoreGap(seamPop.idx)} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-accent-500 hover:bg-accent-300 text-ink-950 text-[13px] font-medium"><RotateCcw size={14} />Restore</button>
                 <button onClick={() => { setT(Math.max(0, clips[seamPop.idx].left - 2000)); setPlaying(true); setSeamPop(null) }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-ink-700 hover:bg-ink-600 text-[13px] font-medium"><Wind size={14} />Play across the cut</button>
               </div>
             </motion.div>
@@ -366,7 +366,7 @@ export default function Timeline() {
       </div>
       <div className="hidden lg:flex gap-4 px-3 py-1.5 border-t border-ink-700 text-[11.5px] text-fog-500 flex-wrap">
         <span><Kbd>Space</Kbd> play</span><span><Kbd>J</Kbd><Kbd>K</Kbd><Kbd>L</Kbd> shuttle</span><span><Kbd>S</Kbd> split</span><span><Kbd>I</Kbd><Kbd>O</Kbd> mark range</span><span><Kbd>M</Kbd> marker</span><span><Kbd>⌘Z</Kbd> undo</span><span><Kbd>⌘K</Kbd> commands</span>
-        <span className="ml-auto">Right-click a clip for more. Click a violet (AI) or cyan (you) seam to see or restore a cut.</span>
+        <span className="ml-auto">Right-click a clip for more. Click an orange (AI) or teal (you) seam to see or restore a cut.</span>
       </div>
     </section>
   )

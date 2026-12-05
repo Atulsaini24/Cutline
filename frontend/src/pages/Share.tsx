@@ -38,7 +38,7 @@ function DemoShare({ id }: { id?: string }) {
       <header className="flex items-center justify-between px-6 md:px-10 h-16 border-b border-ink-700"><Link to="/"><Logo size={24} /></Link><span className="text-[13px] text-fog-400">Sample review link</span></header>
       <main className="max-w-[1100px] mx-auto px-6 md:px-10 py-10 grid md:grid-cols-[minmax(0,380px)_1fr] gap-10 items-start">
         <motion.div initial={{ opacity: 0, y: 30, rotateY: -12 }} animate={{ opacity: 1, y: 0, rotateY: 0 }} transition={{ duration: .8, ease: [.2, .8, .2, 1] }} style={{ transformPerspective: 1000 }}
-          className="relative mx-auto w-full max-w-[340px] rounded-[38px] bg-ink-950 p-3 shadow-[0_40px_100px_-30px_rgba(0,0,0,.9)] ring-1 ring-ink-600">
+          className="relative mx-auto w-full max-w-[340px] rounded-[38px] bg-night-900 p-3 shadow-print">
           <div className="relative aspect-[9/16] rounded-[28px] overflow-hidden bg-black" data-cursor={playing ? 'Pause' : 'Play'} onClick={() => setPlaying(p => !p)}>
             <canvas ref={cv} width={540} height={960} className="w-full h-full" />
             <AnimatePresence>{!playing && <motion.span initial={{ scale: .6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 1.4, opacity: 0 }} className="absolute inset-0 grid place-items-center"><span className="w-16 h-16 rounded-full bg-white/90 text-ink-900 grid place-items-center"><Play size={26} fill="currentColor" /></span></motion.span>}</AnimatePresence>
@@ -47,7 +47,7 @@ function DemoShare({ id }: { id?: string }) {
         </motion.div>
         <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: .2 }}>
           <div className="text-[13px] text-accent-300 font-semibold">Short from Episode 14</div>
-          <h1 className="mt-2 text-[26px] md:text-[30px] font-semibold leading-[1.02]">{short.title}</h1>
+          <h1 className="mt-2 font-serif text-[34px] md:text-[42px] leading-[1.02]">{short.title}</h1>
           <p className="mt-3 text-fog-400">{fmt(dur)} long, vertical 1080×1920, hook: {short.hook}</p>
           <div className="mt-6 flex gap-2 flex-wrap">
             <Button variant={approved ? 'secondary' : 'agent'} icon={approved ? <Check size={16} /> : undefined} onClick={() => { setApproved(a => !a); if (!approved) toast.success('Approved', { description: 'Maya will see this on the export.' }) }}>{approved ? 'Approved' : 'Approve this Short'}</Button>
@@ -109,7 +109,7 @@ function RealShare({ token }: { token: string }) {
   if (err) return (
     <div className="min-h-full grid place-items-center p-6 text-center">
       <div><span className="mx-auto w-14 h-14 rounded-2xl bg-ink-800 grid place-items-center text-coral-400"><AlertTriangle size={24} /></span>
-        <h1 className="mt-4 text-[26px] font-semibold">Review link unavailable</h1>
+        <h1 className="mt-4 font-serif text-[34px]">Review link unavailable</h1>
         <p className="mt-2 text-fog-400 max-w-[42ch]">{err}</p>
         <Link to="/" className="mt-5 inline-block text-accent-300 font-semibold hover:underline">Go to Cutline</Link></div>
     </div>
@@ -120,14 +120,14 @@ function RealShare({ token }: { token: string }) {
     <div className="min-h-full">
       <header className="flex items-center justify-between gap-4 px-6 md:px-10 h-16 border-b border-ink-700"><Link to="/"><Logo size={24} /></Link><span className="text-[13px] text-fog-400 truncate">Review link from {d.owner}</span></header>
       <main className={clsx('max-w-[1180px] mx-auto px-6 md:px-10 py-10 grid gap-10 items-start', vertical ? 'md:grid-cols-[minmax(0,380px)_1fr]' : 'lg:grid-cols-[minmax(0,1.5fr)_1fr]')}>
-        <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} className={clsx('relative mx-auto w-full', vertical && 'max-w-[340px] rounded-[38px] bg-ink-950 p-3 ring-1 ring-ink-600 shadow-[0_40px_100px_-30px_rgba(0,0,0,.9)]')}>
+        <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} className={clsx('relative mx-auto w-full', vertical && 'max-w-[340px] rounded-[38px] bg-night-900 p-3 shadow-[0_40px_100px_-30px_rgba(0,0,0,.9)]')}>
           {d.available
             ? <video ref={video} src={apiUrl(`${base}/video`)} controls playsInline preload="metadata" onTimeUpdate={e => setT(e.currentTarget.currentTime * 1000)} className={clsx('w-full bg-black', vertical ? 'aspect-[9/16] rounded-[28px] object-cover' : 'aspect-video rounded-2xl')} />
             : <div className={clsx('grid place-items-center bg-ink-850 text-center p-6 text-fog-400', vertical ? 'aspect-[9/16] rounded-[28px]' : 'aspect-video rounded-2xl')}>This video has expired. Ask {d.owner} to render it again.</div>}
         </motion.div>
         <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: .15 }}>
           <div className="text-[13px] text-accent-300 font-semibold">{vertical ? 'Short' : 'Edit'} from {d.projectTitle}</div>
-          <h1 className="mt-2 text-[32px] md:text-[40px] font-semibold tracking-[-0.03em] leading-[1.05] break-words">{d.title}</h1>
+          <h1 className="mt-2 font-serif text-[40px] md:text-[56px] leading-[1.02] break-words">{d.title}</h1>
           <p className="mt-3 text-fog-400">{d.duration ? fmt(d.duration) + ' long' : ''}{vertical ? ', vertical 9:16' : ''}</p>
           <label className="mt-6 grid gap-1 text-[12.5px] text-fog-400 max-w-[300px]">Your name<input value={name} onChange={e => setName(e.target.value)} maxLength={60} placeholder="So the creator knows who you are" className="h-10 rounded-xl bg-ink-850 border border-ink-600 px-3 text-[14px] text-fog-100 outline-none focus:border-accent-400" /></label>
           <div className="mt-4 flex gap-2 flex-wrap items-center">

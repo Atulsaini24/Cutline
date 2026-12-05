@@ -62,7 +62,7 @@ export default function Exports() {
     <AppShell title="Exports" actions={<Button size="sm" variant="secondary" onClick={() => nav('/projects')}>Projects</Button>}>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-[20px] font-semibold">Renders</h2>
+          <h2 className="font-serif text-[26px] leading-none">Renders</h2>
           <p className="text-fog-400 mt-1 text-[14px]">{online ? 'Newest first. Files are kept for 7 days, then removed to save space; you can always render again.' : 'Sample renders. Sign in to see yours.'}</p>
         </div>
         <Segmented label="Filter renders" value={tab} onChange={setTab} options={[{ id: 'all', label: 'All' }, { id: 'main', label: 'Full edits' }, { id: 'short', label: 'Shorts' }]} />

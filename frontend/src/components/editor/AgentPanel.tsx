@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowUp, Check, Eye, EyeOff, Play, ShieldCheck, Sparkles, Undo2 } from 'lucide-react'
+import { ArrowUp, Check, Eye, EyeOff, PenLine, Play, ShieldCheck, Undo2 } from 'lucide-react'
 import clsx from 'clsx'
 import { runStatus, useEditor, usePlayback, type ChatMsg } from '../../store/editor'
 import { srcToTl } from '../../lib/timeline'
@@ -131,7 +131,7 @@ export default function AgentPanel() {
   return (
     <div className="flex flex-col h-full min-h-0">
       <div className="flex items-center gap-3 px-4 py-3 border-b border-ink-700">
-        <span className="relative w-8 h-8 shrink-0 rounded-lg bg-accent-500/15 text-accent-300 grid place-items-center"><Sparkles size={16} />{busy && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-accent-400 ring-2 ring-ink-900 animate-pulse" />}</span>
+        <span className="relative w-8 h-8 shrink-0 rounded-lg bg-accent-500/15 text-accent-300 grid place-items-center"><PenLine size={16} />{busy && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-accent-400 ring-2 ring-ink-900 animate-pulse" />}</span>
         <div className="min-w-0">
           <div className="text-[14px] font-semibold">AI editor</div>
           <AnimatePresence mode="wait">
@@ -170,7 +170,7 @@ export default function AgentPanel() {
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(text) } }}
             className="flex-1 resize-none bg-transparent outline-none py-1.5 text-[14px] placeholder:text-fog-500 max-h-28" style={{ fieldSizing: 'content' } as any} />
           <button aria-label="Plan edit" disabled={busy || !text.trim()} onClick={() => submit(text)}
-            className="w-8 h-8 rounded-md bg-accent-500 hover:bg-accent-400 text-white grid place-items-center disabled:opacity-35 transition-colors"><ArrowUp size={16} strokeWidth={2.5} /></button>
+            className="w-8 h-8 rounded-md bg-accent-400 hover:bg-accent-300 text-ink-950 grid place-items-center disabled:opacity-35 transition-colors"><ArrowUp size={16} strokeWidth={2.5} /></button>
         </div>
       </div>
     </div>

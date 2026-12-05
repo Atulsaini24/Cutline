@@ -1,28 +1,34 @@
 /** @type {import('tailwindcss').Config} */
-// Cutline design tokens: a neutral, near-black "pro tool" palette with one violet accent.
-// ink  = surfaces (950 is the page, 700/600 are borders), fog = text, accent = brand and AI,
-// sky  = the user's own edits, jade = success, coral = danger, lilac = Shorts / secondary data.
+// Cutline "teal & orange" grade: the classic film colour grade. Cool, deep teal shadows; warm
+// bone highlights; one tungsten-orange accent. Token names are kept so every component maps over:
+//   ink  = surfaces, from the page (950) through cards and hovers to borders (700–500)
+//   fog  = type, from warm bone (100) down to quiet captions (500)
+//   accent = tungsten orange: AI cuts, primary actions, the cut in the logo
+//   sky  = teal, the user's own cuts   jade = done/ok   coral = danger   lilac = gold, Shorts
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        ink: { 950: '#09090B', 900: '#0C0C0F', 850: '#111114', 800: '#16161A', 750: '#1C1C21', 700: '#25252B', 600: '#323239', 500: '#46464F' },
-        fog: { 100: '#EDEDF0', 200: '#D1D1D6', 300: '#A6A6AF', 400: '#86868F', 500: '#64646C' },
-        accent: { 200: '#DCD7FF', 300: '#B8AEFF', 400: '#8E80FF', 500: '#7566F2', 600: '#5B4BD8' },
-        sky: { 300: '#9EE6F5', 400: '#56CFE8', 500: '#22B3D1' },
-        jade: { 400: '#4ADE9A', 500: '#22C27D' },
-        coral: { 400: '#FB7F7F', 500: '#EF5A5A' },
-        lilac: { 400: '#F0A8E0', 500: '#DB7FC6' },
+        ink: { 950: '#061012', 900: '#0A1719', 850: '#0E1C1F', 800: '#122327', 750: '#172A2E', 700: '#1E3439', 600: '#2A444A', 500: '#3B585E' },
+        fog: { 100: '#F3EADB', 200: '#DCD2C1', 300: '#B3AA9A', 400: '#8C8679', 500: '#68645B' },
+        accent: { 200: '#FFD5BC', 300: '#FFA978', 400: '#FF7B3D', 500: '#F2672B', 600: '#D9531C' },
+        sky: { 300: '#9FDCD2', 400: '#5FBFB1', 500: '#3FA597' },
+        jade: { 400: '#84CF94', 500: '#5DB570' },
+        coral: { 400: '#FF7A72', 500: '#E5484D' },
+        lilac: { 400: '#F2C25A', 500: '#E0A82E' },
+        night: { 900: '#030809', 800: '#071012', 700: '#0D1B1E' },
       },
       fontFamily: {
-        display: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
-        sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+        display: ['"Instrument Serif"', 'Georgia', 'serif'],
+        serif: ['"Instrument Serif"', 'Georgia', 'serif'],
+        sans: ['Geist', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
+        mono: ['"Geist Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       boxShadow: {
-        lift: '0 1px 0 rgba(255,255,255,.03) inset, 0 12px 32px -12px rgba(0,0,0,.6)',
-        glow: '0 0 0 1px rgba(142,128,255,.45), 0 0 0 4px rgba(142,128,255,.12)',
+        lift: '0 1px 0 rgba(243,234,219,.04) inset, 0 16px 40px -18px rgba(0,0,0,.7)',
+        glow: '0 0 0 1px rgba(255,123,61,.55), 0 0 0 4px rgba(255,123,61,.14)',
+        print: '0 1px 0 rgba(243,234,219,.05) inset, 0 40px 80px -30px rgba(0,0,0,.8)',
       },
     },
   },
