@@ -77,12 +77,13 @@ export interface CueWord { text: string; a: number; b: number }
 /** One caption on screen, in timeline ms. */
 export interface Cue { a: number; b: number; sent: number; words: CueWord[] }
 /** Captions for a sequence, from the transcript plus the creator's caption edits. Shared by preview and export. */
-export function captionCues(ix: MediaIndex, ranges: Range[], look: CaptionLook, edits: Record<number, string> = {}): Cue[] {
+/** tr: a translation of every line, which wins over the original words and edits */
+export function captionCues(ix: MediaIndex, ranges: Range[], look: CaptionLook, edits: Record<number, string> = {}, tr?: Record<number, string> | null): Cue[] {
   const cues: Cue[] = []
   for (const s of ix.sentences) {
     const kept = s.w.filter(w => keptIn(ranges, (w.s + w.e) / 2) && w.text !== '(speech)'); if (!kept.length) continue
     let words: CueWord[] = kept.map(w => ({ text: w.text, a: srcToTl(ranges, w.s), b: Math.max(srcToTl(ranges, w.s) + 60, srcToTl(ranges, w.e - 1)) }))
-    const edit = edits[s.i]
+    const edit = tr?.[s.i] ?? edits[s.i]
     if (edit != null) {
       const toks = edit.split(/\s+/).filter(Boolean); if (!toks.length) continue
       if (toks.length === words.length) words = words.map((w, k) => ({ ...w, text: toks[k] }))
@@ -123,7 +124,8 @@ export function textError(t: Partial<TextOverlay>, duration: number, partial = f
 }
 
 /* ---------- the creative state ---------- */
-export interface Fx { trans: Record<string, TransitionKind>; transAll: TransitionKind | null; look: LookId | null }
+/** transMs: one length for every transition, overriding each kind's own (null: each kind's default) */
+export interface Fx { trans: Record<string, TransitionKind>; transAll: TransitionKind | null; look: LookId | null; transMs?: number | null }
 export const defaultFx = (): Fx => ({ trans: {}, transAll: null, look: null })
 
 export interface Seam { k: number; at: number; kind: TransitionKind; ms: number }
@@ -137,9 +139,13 @@ export function seamTransitions(ranges: Range[], fx: Fx | undefined): Seam[] {
       const kind = own ?? (ranges[k].s - ranges[k - 1].e > 5 ? fx.transAll : null)
       const info = kind && transitionInfo(kind)
       const room = Math.min(ranges[k].e - ranges[k].s, ranges[k - 1].e - ranges[k - 1].s)
-      if (info && room > 400) out.push({ k, at: acc, kind: info.id, ms: Math.min(info.ms, room - 200) })
+      if (info && room > 400) out.push({ k, at: acc, kind: info.id, ms: Math.max(120, Math.min(fx.transMs ?? info.ms, room - 200)) })
     }
     acc += ranges[k].e - ranges[k].s
   }
   return out
 }
+
+/* ---------- caption languages ---------- */
+export const LANGUAGES = ['Hindi', 'Spanish', 'French', 'German', 'Portuguese', 'Italian', 'Japanese', 'Korean', 'Chinese', 'Arabic', 'Russian', 'Indonesian', 'Turkish', 'Bengali', 'Tamil', 'Urdu'] as const
+export interface CaptionTranslation { lang: string; lines: Record<number, string> }

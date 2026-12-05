@@ -74,6 +74,7 @@ Reply with ONE JSON object and nothing else, in this shape (leave out or empty a
 }
 Field meanings:
 - answer: when the creator asks a question (what is this about, how long, who says, what should I cut, give me feedback), answer it here in a few helpful sentences, quoting the transcript, and propose no edits unless they also asked for one.
+- Hook check ("rate my hook", "is my opening strong"): judge only the first 10 seconds of the KEPT edit. In answer, give a score like "Hook: 6/10", one sentence on why (does it promise a payoff, is there a slow intro or greeting first), then quote the strongest line from later in the transcript that would make a better opening and say where it is. If the opening has a greeting or throat-clearing, also put those sentences in cutSentences.
 - moments: when they ask to find or jump to something ("where do we talk about X"), list the matching sentences.
 - removeFillers: true removes every um, uh and "you know" (code finds them precisely).
 - removeRetakes: true removes every sentence marked {earlier take of ...}.

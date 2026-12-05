@@ -4,7 +4,7 @@ import { ArrowUp, Lightbulb, X, Blend, Bookmark, Captions, Palette, Type, Check,
 import { toast } from 'sonner'
 import clsx from 'clsx'
 import { runStatus, useEditor, usePlayback, type ChatMsg } from '../../store/editor'
-import { srcToTl } from '../../lib/timeline'
+import { srcToTl, tlToSrc } from '../../lib/timeline'
 import { BROLL, snippet } from '../../lib/sample'
 import { MUSIC_LIBRARY } from '../../../../shared/sample'
 import { lookInfo, transitionInfo } from '../../../../shared/fx'
@@ -226,8 +226,11 @@ export default function AgentPanel() {
   const [readAloud, setReadAloud] = useState(() => localStorage.getItem(READ_KEY) !== 'off')
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight, behavior: 'smooth' }) }, [chat])
-  const submit = (t: string, voice = false) => { if (!t.trim() || busy) return; send(t, { voice }); setText('') }
-  const voice = useVoice(t => submit(t, true), 'Maya, Dev, Shorts, B-roll, captions')
+  // "cut that" means what was on screen when you started talking, not where the playhead is a few seconds later
+  const spokeAt = useRef<number | null>(null)
+  const submit = (t: string, voice = false) => { if (!t.trim() || busy) return; send(t, { voice, at: voice && spokeAt.current !== null ? spokeAt.current : undefined }); setText('') }
+  const voice = useVoice(t => submit(t, true), 'Maya, Dev, Shorts, B-roll, captions, cut that')
+  useEffect(() => { if (voice.phase === 'listening') spokeAt.current = tlToSrc(useEditor.getState().ranges(), usePlayback.getState().t) }, [voice.phase])
   // after a spoken request, read the reply aloud
   const lastSpoken = useRef<string | null>(null)
   useEffect(() => {

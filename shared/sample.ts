@@ -70,10 +70,10 @@ export function buildSampleRaw(): RawIndex {
 
 /** Stock B-roll every project can use. desc is what the AI reads when it picks a cutaway. */
 export const BROLL_LIBRARY = [
-  { id: 'blankets', name: 'Treated room, soft light', desc: 'two hosts at a desk in a sound-treated room with moving blankets on the wall', dur: 4000 },
-  { id: 'mic', name: 'Mic close-up', desc: 'close-up of a broadcast microphone', dur: 3500 },
-  { id: 'light', name: 'Host in headphones', desc: 'a host in headphones under soft light, talking', dur: 4500 },
-  { id: 'mat', name: 'Mixing console', desc: 'hands on a mixing console / audio interface faders', dur: 3000 },
+  { id: 'blankets', name: 'Treated room, soft light', desc: 'two hosts at a desk in a sound-treated room with moving blankets on the wall', dur: 4000, clip: 'duo' },
+  { id: 'mic', name: 'Mic close-up', desc: 'close-up of a broadcast microphone', dur: 3500, clip: 'mic' },
+  { id: 'light', name: 'Host in headphones', desc: 'a host in headphones under soft light, talking', dur: 4500, clip: 'host' },
+  { id: 'mat', name: 'Mixing console', desc: 'hands on a mixing console / audio interface faders', dur: 3000, clip: 'console' },
 ]
 
 /** Built-in background music: original loops composed by backend/src/dev/make-music.ts. */

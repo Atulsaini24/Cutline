@@ -8,16 +8,29 @@ import clsx from 'clsx'
 import { route, setStudio, stopAll, syncMusic } from '../../lib/audio'
 import { keptIn, srcToTl, tlToSrc } from '../../lib/timeline'
 import { mediaUrl } from '../../lib/api'
+import { BROLL_LIBRARY } from '../../../../shared/sample'
+import { focusFor } from '../../../../shared/reframe'
 
 const base = (((import.meta as any).env?.BASE_URL as string) ?? '/') + 'media/'
 /** Footage for the built-in demo episode: the two-host studio take, plus B-roll shots. */
 export const DEMO_MAIN = 'studio-hd'
-export const BROLL_CLIP: Record<string, string> = { blankets: 'duo', mic: 'mic', light: 'host', mat: 'console' }
+export const BROLL_CLIP: Record<string, string> = Object.fromEntries(BROLL_LIBRARY.map(b => [b.id, b.clip]))
+const API: string = (import.meta as any).env?.VITE_API_URL ?? '/api'
+/** Where a B-roll asset's footage lives: a built-in clip name, or a stock clip's URL. */
+export const brollSrc = (asset: string) => (BROLL_CLIP[asset] ?? (/^px\d+$/.test(asset) ? `${API}/stock/${asset}/file` : 'mic'))
+/** Stock clips picked from Pexels: name, picture and credit, remembered on this device for the timeline. */
+export interface StockMeta { name: string; thumb: string; by: string; url: string; dur: number }
+export const stockMeta = (): Record<string, StockMeta> => { try { return JSON.parse(localStorage.getItem('cutline-stock') ?? '{}') } catch { return {} } }
+export const rememberStock = (id: string, m: StockMeta) => { try { localStorage.setItem('cutline-stock', JSON.stringify({ ...stockMeta(), [id]: m })) } catch { /* full */ } }
+export const brollPoster = (asset: string, thumb?: string) => (BROLL_CLIP[asset] ? poster(BROLL_CLIP[asset]) : thumb ?? stockMeta()[asset]?.thumb ?? poster('mic'))
 export const poster = (clip: string) => `${base}${clip}.jpg`
 /** The demo episode's real voice track (Maya and Dev), timed word by word against the transcript. */
 export const DEMO_VOICE = `${base}demo-voice.m4a`
 // where each speaker sits in the wide shot, for reframing Shorts to 9:16
 const SPK_X: Record<string, number> = { M: 0.86, D: 0.2 }
+
+/** The clean picture at the playhead (colour look, no captions or text), for thumbnails. Set while the player is mounted. */
+export const frameGrab: { current: ((w: number, h: number) => HTMLCanvasElement | null) | null } = { current: null }
 
 function makeVideo(src: string) {
   const v = document.createElement('video')
@@ -50,11 +63,13 @@ export default function Preview() {
     usePlayback.getState().setPlaying(false)
     const st = useEditor.getState(); const s = SENTS[cue.sent]
     const kept = s ? s.w.filter(w => keptIn(st.ranges(), (w.s + w.e) / 2) && w.text !== '(speech)').map(w => w.text).join(' ') : ''
-    setCapEdit({ sent: cue.sent, text: st.tl.cap.edits[cue.sent] ?? kept, pos })
+    setCapEdit({ sent: cue.sent, text: st.tl.cap.tr?.lines[cue.sent] ?? st.tl.cap.edits[cue.sent] ?? kept, pos })
   }
   const saveCapEdit = (v: string) => {
     if (!capEdit) return
-    const text = v.trim(); if (text !== capEdit.text) useEditor.getState().commit([{ type: 'captionEdit', author: 'user', label: `Edited caption “${text.slice(0, 28)}${text.length > 28 ? '…' : ''}”`, p: { sent: capEdit.sent, text } }])
+    const text = v.trim(); const tr = useEditor.getState().tl.cap.tr
+    if (text !== capEdit.text && tr) { useEditor.getState().commit([{ type: 'captionTranslate', author: 'user', label: `Edited ${tr.lang} caption`, p: { tr: { ...tr, lines: { ...tr.lines, [capEdit.sent]: text } } } }]); setCapEdit(null); return }
+    if (text !== capEdit.text) useEditor.getState().commit([{ type: 'captionEdit', author: 'user', label: `Edited caption “${text.slice(0, 28)}${text.length > 28 ? '…' : ''}”`, p: { sent: capEdit.sent, text } }])
     setCapEdit(null)
   }
   const clip = (name: string) => {
@@ -101,7 +116,7 @@ export default function Preview() {
     // the creative layer for this version of the edit: caption cues, transitions and text, all in timeline ms
     const st0 = useEditor.getState(); const r0 = st0.ranges()
     const look = resolveLook(st0.tl.cap.style, st0.tl.cap.look, vertical)
-    const cues = st0.tl.cap.on || vertical ? captionCues(INDEX, r0, look, st0.tl.cap.edits) : []
+    const cues = st0.tl.cap.on || vertical ? captionCues(INDEX, r0, look, st0.tl.cap.edits, st0.tl.cap.tr?.lines) : []
     cuesRef.current = { cues, pos: look.pos }
     const seams = seamTransitions(r0, st0.tl.fx)
     const texts = vertical ? [] : (st0.tl.texts ?? []).map(o => ({ o, a: srcToTl(r0, o.at) }))
@@ -109,6 +124,20 @@ export default function Preview() {
     // the last frame before a cut, held so a transition can blend it into the next shot
     const snap = document.createElement('canvas'); snap.width = cv.width; snap.height = cv.height
     let snapT: number | null = null
+    // paused or scrubbing inside a transition: fetch the outgoing frame with a second, hidden player
+    const ghost = makeVideo(main.src); let ghostFor = -1
+    const fillSnap = (sm: (typeof seams)[number]) => {
+      if (ghostFor === sm.at) return; ghostFor = sm.at
+      const out = r0[sm.k - 1].e - 40; const dur = ghost.duration || main.duration || 8
+      const want = demo ? ((out / 1000) % dur + dur) % dur : out / 1000
+      const grab = () => {
+        const sc = snap.getContext('2d')!; const W = snap.width, H = snap.height
+        sc.filter = lookFilter(grade); cover(sc, ghost, W, H, vertical ? (demo ? SPK_X[sentAt(out).spk] ?? .5 : focusFor(INDEX?.focus, r0[sm.k - 1].s, r0[sm.k - 1].e)) : .5); sc.filter = 'none'
+        finishLook(sc, W, H, grade, vertical); snapT = sm.at - 1; run()
+      }
+      const go = () => { ghost.addEventListener('seeked', grab, { once: true }); ghost.currentTime = want }
+      if (ghost.readyState >= 1) go(); else ghost.addEventListener('loadedmetadata', go, { once: true })
+    }
     const draw = (pb: { t: number; playing: boolean; rate: number; skim: number | null }) => {
       const st = useEditor.getState(); const r = st.ranges(); const W = cv.width, H = cv.height
       if (!r.length) { ctx.fillStyle = '#030809'; ctx.fillRect(0, 0, W, H); main.pause(); voice?.pause(); return }
@@ -127,24 +156,36 @@ export default function Preview() {
       const speaking = INDEX.source === 'segments' ? amp(src) > 0.3 : !!(wordAt(src) || wordAt(src + 150))
       syncMusic(mix?.music ?? null, t, live, speaking, mix?.musicVol ?? 0.5, pb.rate)
       if (br) {
-        const bv = clip(BROLL_CLIP[br.asset] ?? 'mic'); sync(bv, br.at, live, pb.rate, true); main.pause()
+        const bv = clip(brollSrc(br.asset)); sync(bv, br.at, live, pb.rate, true); main.pause()
         ctx.filter = lookFilter(grade); painted = bv.readyState >= 2 && cover(ctx, bv, W, H); ctx.filter = 'none'
         if (!painted) { ctx.fillStyle = '#071012'; ctx.fillRect(0, 0, W, H) }
       } else {
         pool.current.forEach(v => { if (v !== main && v !== voice && !v.paused) v.pause() })
         main.muted = demo
         sync(main, src, live, pb.rate, demo)
-        const cx = vertical ? (demo ? SPK_X[s.spk] ?? .5 : .5) : .5
+        // Shorts follow the action: one steady crop per clip, the same one the export uses (shared/reframe.ts)
+        const iv = vertical && !demo ? r.find(x => src >= x.s && src < x.e) : undefined
+        const cx = vertical ? (demo ? SPK_X[s.spk] ?? .5 : iv ? focusFor(INDEX?.focus, iv.s, iv.e) : .5) : .5
         ctx.filter = lookFilter(grade); painted = main.readyState >= 2 && cover(ctx, main, W, H, cx); ctx.filter = 'none'
         if (!painted) { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#122327'); g.addColorStop(1, '#061012'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H) }
       }
       finishLook(ctx, W, H, grade, vertical)
       const seam = seams.find(sm => t >= sm.at && t < sm.at + sm.ms)
       if (seam && snapT !== null && snapT < seam.at && seam.at - snapT < 700) drawTransition(ctx, W, H, snap, seam.kind, (t - seam.at) / seam.ms)
-      else if (painted) { snap.getContext('2d')!.drawImage(cv, 0, 0); snapT = t }
+      else if (seam && !live) fillSnap(seam)
+      else if (painted) { snap.getContext('2d')!.drawImage(cv, 0, 0); snapT = t; ghostFor = -1 }
       for (const x of texts) if (t >= x.a && t < x.a + x.o.dur) drawText(ctx, W, H, x.o, x.a, t, !live)
       const cue = cueAt(cues, t); if (cue) drawCue(ctx, W, H, cue, t, look, vertical)
       setSpk(p => p === s.spk ? p : s.spk)
+    }
+    frameGrab.current = (w, h) => {
+      const t = usePlayback.getState().t; const st = useEditor.getState(); const r = st.ranges()
+      let v: HTMLVideoElement = main
+      if (!vertical) for (const b of st.tl.broll) { const a = srcToTl(r, b.anchor); if (t >= a && t < a + b.dur) v = clip(brollSrc(b.asset)) }
+      if (v.readyState < 2) return null
+      const out = document.createElement('canvas'); out.width = w; out.height = h; const c = out.getContext('2d')!
+      c.filter = lookFilter(grade); cover(c, v, w, h); c.filter = 'none'; finishLook(c, w, h, grade, false)
+      return out
     }
     const run = () => draw(usePlayback.getState())
     repaint.current = run
@@ -155,7 +196,7 @@ export default function Preview() {
     const loop = () => { if (usePlayback.getState().playing || !painted) run(); raf = requestAnimationFrame(loop) }
     raf = requestAnimationFrame(loop)
     if (document.fonts) document.fonts.ready.then(run)
-    return () => { unsub(); cancelAnimationFrame(raf) }
+    return () => { unsub(); cancelAnimationFrame(raf); ghost.removeAttribute('src'); ghost.load() }
   }, [box, vertical, tl, seq, proxy])
 
   useEffect(() => () => { stopAll(); pool.current.forEach(v => { v.pause(); v.removeAttribute('src'); v.load() }); pool.current.clear() }, [])

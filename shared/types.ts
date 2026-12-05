@@ -19,6 +19,7 @@ export interface RawIndex {
   silences?: Range[]
   frames?: { t: number; text: string }[]   // frame descriptions
   peaks?: number[]                         // audio peak per 50 ms, 0..1
+  focus?: number[]                         // where the action is, horizontally (0..1), every 500 ms: for reframing Shorts
   shortsHints?: ShortHint[]
   engine?: string                          // which transcriber produced the words
   note?: string                            // why the transcript is limited, if it is

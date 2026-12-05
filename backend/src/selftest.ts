@@ -117,6 +117,7 @@ const fx = await call('POST', `/projects/${proj.id}/ops`, { baseHead: mus.j.head
   { type: 'captionLook', author: 'user', label: 'Caption colour', p: { accent: '#5CF2C3', pos: 'bottom' } },
   { type: 'addText', author: 'user', label: 'Title', p: { id: 'tx1', kind: 'title', text: 'Selftest', sub: 'transitions and looks', at: 0, dur: 2500 } },
   { type: 'addText', author: 'user', label: 'Callout', p: { id: 'tx2', kind: 'callout', text: '3x faster', at: 3000, dur: 2000 } },
+  { type: 'addBroll', author: 'user', label: 'B-roll', p: { id: 'br1', asset: 'mic', anchor: 6000, dur: 2500 } },
 ] })
 if (fx.status !== 200) throw new Error('creative ops rejected ' + JSON.stringify(fx.j))
 for (const [bad, why] of [[{ type: 'setTransitionAll', p: { kind: 'spin' } }, 'unknown transition'], [{ type: 'captionLook', p: { color: 'red' } }, 'bad colour'], [{ type: 'addText', p: { id: 'tx9', kind: 'title', text: '', at: 0, dur: 1000 } }, 'empty text']] as const) {
@@ -126,8 +127,8 @@ for (const [bad, why] of [[{ type: 'setTransitionAll', p: { kind: 'spin' } }, 'u
 ok('creative ops validated (unknown transition, bad colour and empty text refused)')
 const rf = (await call('POST', `/projects/${proj.id}/renders`, { targets: ['main'] })).j
 const r5 = await until('creative render', async () => { const l = (await call('GET', '/renders')).j.renders.find((x: any) => x.id === rf.renders[0].id); if (l?.status === 'failed') throw new Error(l.error); return l?.status === 'ready' ? l : null })
-if (!/Cinematic colour look/.test(r5.note ?? '') || Math.abs(r5.duration - rf.expected[0]) > 400) throw new Error('creative render wrong: ' + JSON.stringify(r5))
-ok(`transitions, colour look, pop captions and titles rendered (${r5.note}); length ${r5.duration} ms vs ${rf.expected[0]} ms`)
+if (!/Cinematic colour look/.test(r5.note ?? '') || !/B-roll/.test(r5.note ?? '') || Math.abs(r5.duration - rf.expected[0]) > 400) throw new Error('creative render wrong: ' + JSON.stringify(r5))
+ok(`transitions, colour look, B-roll, pop captions and titles rendered (${r5.note}); length ${r5.duration} ms vs ${rf.expected[0]} ms`)
 const rid3 = (await call('POST', `/projects/${proj.id}/renders`, { targets: ['main'] })).j.renders[0].id
 await call('POST', `/renders/${rid3}/cancel`)
 await until('cancel', async () => (await call('GET', '/renders')).j.renders.find((x: any) => x.id === rid3)?.status === 'canceled' || null, 30000); ok('render cancelled')

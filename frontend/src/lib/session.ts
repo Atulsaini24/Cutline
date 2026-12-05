@@ -6,6 +6,7 @@ interface Session {
   mode: 'checking' | 'online' | 'offline'
   /** offline because the server isn't reachable (true) or just because nobody is signed in (false) */
   serverUp: boolean
+  stock: boolean
   user: SessionUser | null
   providers: { transcribe: string; agent: string } | null
   ai: AiInfo | null
@@ -17,11 +18,11 @@ interface Session {
 }
 /** online = backend reachable and signed in; offline = local demo (no server, not signed in, or opened from a file). */
 export const useSession = create<Session>((set, get) => ({
-  mode: 'checking', serverUp: false, user: null, providers: null, ai: null,
+  mode: 'checking', serverUp: false, stock: false, user: null, providers: null, ai: null,
   init: async () => {
     const h = await health()
     if (!h) { set({ mode: 'offline', serverUp: false }); return }
-    set({ providers: h.providers, ai: h.ai ?? null, serverUp: true })
+    set({ providers: h.providers, ai: h.ai ?? null, stock: !!h.stock, serverUp: true })
     if (!getToken()) { set({ mode: 'offline' }); return }
     try { const { user } = await req('GET', '/me'); set({ user, mode: 'online' }) } catch { setToken(null); set({ mode: 'offline' }) }
   },

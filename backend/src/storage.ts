@@ -7,6 +7,7 @@ export const dirs = {
   project: (pid: string) => path.join(config.storageDir, 'projects', pid),
   parts: (uid: string) => path.join(config.storageDir, 'uploads', uid),
   renders: (pid: string) => path.join(config.storageDir, 'projects', pid, 'renders'),
+  stock: () => path.join(config.storageDir, 'stock'),
 }
 export function ensure(dir: string) { fs.mkdirSync(dir, { recursive: true }); return dir }
 export async function assembleParts(uploadId: string, total: number, dest: string) {

@@ -21,7 +21,7 @@ export async function req<T = any>(method: string, path: string, body?: unknown,
 export const mediaUrl = (path: string) => { const p = path.startsWith('/api') ? path.slice(4) : path; return `${BASE}${p}${p.includes('?') ? '&' : '?'}token=${encodeURIComponent(getToken() ?? '')}` }
 
 export interface AiInfo { agent: { id: string; label: string; model: string | null; configured: boolean }; transcribe: { id: string; model: string | null; configured: boolean } }
-export async function health(): Promise<{ ok: boolean; providers: { transcribe: string; agent: string }; ai?: AiInfo } | null> {
+export async function health(): Promise<{ ok: boolean; providers: { transcribe: string; agent: string }; ai?: AiInfo; stock?: boolean } | null> {
   if (location.protocol === 'file:') return null
   const c = new AbortController(); const t = setTimeout(() => c.abort(), 1800)
   try { const r = await fetch(BASE + '/health', { signal: c.signal }); return r.ok ? await r.json() : null } catch { return null } finally { clearTimeout(t) }

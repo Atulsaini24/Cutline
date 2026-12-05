@@ -6,13 +6,16 @@ import { config } from '../config'
 import { db, json, now, type Asset, type ProjectRow } from '../db'
 import { emit } from '../realtime'
 import { dirs, ensure } from '../storage'
-import { loudness, probe, run } from '../media/ffmpeg'
+import { loudness, motionTrack, probe, run } from '../media/ffmpeg'
 import { register, onFinalFailure, onCancel } from './queue'
 import { buildIndex } from '../../../shared/analysis'
+import { BROLL_LIBRARY } from '../../../shared/sample'
+import { stockFile } from '../media/stock'
 import { captionCues, lookInfo, resolveLook, seamTransitions, transitionInfo, type CapFont, type CaptionLook, type TextOverlay } from '../../../shared/fx'
 import { keptIn, replay, seqDur, srcToTl, type OpRecord } from '../../../shared/timeline'
 import type { Range } from '../../../shared/types'
 import type { MediaIndex, RawIndex } from '../../../shared/types'
+import { focusFor } from '../../../shared/reframe'
 import { rowToOp } from '../ops'
 
 export interface RenderRow { id: string; project_id: string; user_id: string; target: string; title: string; kind: string; version: number; status: string; progress: number; segments_total: number; segments_done: number; file_path: string | null; size: number | null; duration: number | null; note: string | null; error: string | null; created_at: number; options?: string | null }
@@ -31,16 +34,30 @@ const assTime = (ms: number) => { const cs = Math.round(ms / 10); const h = Math
 const assEsc = (t: string) => t.replace(/[{}\\]/g, '').replace(/\n/g, ' ')
 /** #RRGGBB to ASS &HAABBGGRR. */
 const assCol = (hex: string, alpha = 0) => `&H${alpha.toString(16).padStart(2, '0').toUpperCase()}${hex.slice(5, 7)}${hex.slice(3, 5)}${hex.slice(1, 3)}`.toUpperCase()
-const ASS_FONT: Record<CapFont, [string, number]> = { sans: ['DejaVu Sans', -1], display: ['DejaVu Sans', -1], impact: ['DejaVu Sans Condensed', -1], serif: ['DejaVu Serif', 0], mono: ['DejaVu Sans Mono', 0] }
+// the same faces the preview draws with (backend/assets/fonts, SIL Open Font License); DejaVu is the fallback
+// The third number turns a browser font size (the em) into an ASS one: libass sizes text by the font's
+// Windows line height (usWinAscent + usWinDescent), so the same number would come out smaller than in the preview.
+const ASS_FONT: Record<CapFont, [string, number, number]> = { sans: ['Geist', 0, 1.35], display: ['Bricolage Grotesque', 0, 1.56], impact: ['Anton', 0, 1.733], serif: ['Instrument Serif', 0, 1.3], mono: ['DejaVu Sans Mono', 0, 1] }
+/** The fonts folder as the subtitles filter can read it from the render folder: a relative path (no drive colon to escape),
+    or a copy inside the render folder when storage sits on another drive. */
+function fontsFor(dir: string): string | null {
+  const FONTS_DIR = path.resolve(import.meta.dirname, '../../assets/fonts')
+  if (!fs.existsSync(FONTS_DIR)) return null
+  const rel = path.relative(dir, FONTS_DIR).split(path.sep).join('/')
+  if (!/[:'\\,\[\];]/.test(rel)) return rel
+  const local = ensure(path.join(dir, 'fonts'))
+  for (const f of fs.readdirSync(FONTS_DIR)) if (f.endsWith('.ttf')) fs.copyFileSync(path.join(FONTS_DIR, f), path.join(local, f))
+  return 'fonts'
+}
 type AssLine = { a: number; b: number; style: string; text: string; head?: (starts: boolean, ends: boolean) => string }
 /** Captions and text on screen as ASS subtitles, in output-timeline ms. Matches the preview (frontend/src/lib/fxdraw.ts). */
-export function buildAss(ix: MediaIndex | null, ranges: Range[], look: CaptionLook | null, vertical: boolean, edits: Record<number, string>, texts: TextOverlay[]) {
+export function buildAss(ix: MediaIndex | null, ranges: Range[], look: CaptionLook | null, vertical: boolean, edits: Record<number, string>, texts: TextOverlay[], tr?: Record<number, string> | null) {
   const W = vertical ? 1080 : 1920, H = vertical ? 1920 : 1080, u = H / 540
   const r = (x: number) => Math.round(x)
   const styles: string[] = []
   const style = (name: string, font: CapFont, size: number, prim: string, outCol: string, back: string, borderStyle: number, outline: number, shadow: number, align: number, ml: number, mv: number) => {
-    const [fn, bold] = ASS_FONT[font]
-    styles.push(`Style: ${name},${fn},${r(size)},${prim},${prim},${outCol},${back},${bold},0,0,0,100,100,0,0,${borderStyle},${r(outline)},${r(shadow)},${align},${r(ml)},${r(ml)},${r(mv)},1`)
+    const [fn, bold, k] = ASS_FONT[font]
+    styles.push(`Style: ${name},${fn},${r(size * k)},${prim},${prim},${outCol},${back},${bold},0,0,0,100,100,0,0,${borderStyle},${r(outline)},${r(shadow)},${align},${r(ml)},${r(ml)},${r(mv)},1`)
   }
   const lines: AssLine[] = []
   if (look && ix) {
@@ -53,7 +70,7 @@ export function buildAss(ix: MediaIndex | null, ranges: Range[], look: CaptionLo
     style('Cap', look.font, px, assCol(look.color), look.box ? assCol('#000000', 0x3a) : look.anim === 'glow' ? assCol(look.accent) : '&H00000000', '&H80000000',
       look.box ? 3 : 1, look.box ? px * 0.3 : outlined ? px * 0.1 : look.anim === 'glow' ? 3 : 2, look.box || outlined ? 0 : 2, align, W * 0.08, mv)
     const acc = assCol(look.accent), col = assCol(look.color)
-    for (const cue of captionCues(ix, ranges, look, edits)) {
+    for (const cue of captionCues(ix, ranges, look, edits, tr)) {
       const ws = cue.words.map(w => assEsc(w.text))
       if (look.anim === 'none' || look.anim === 'glow') { lines.push({ a: cue.a, b: cue.b, style: 'Cap', text: (look.anim === 'glow' ? '{\\blur5}' : '') + ws.join(' ') }); continue }
       cue.words.forEach((w, k) => {
@@ -92,7 +109,7 @@ export function buildAss(ix: MediaIndex | null, ranges: Range[], look: CaptionLo
   return { head, lines }
 }
 /** The events that fall inside one segment, shifted so the segment starts at zero. Animations only play where an event really starts or ends. */
-const segmentAss = (ass: ReturnType<typeof buildAss>, from: number, to: number) => ass.head + ass.lines.filter(l => l.b > from && l.a < to)
+export const segmentAss = (ass: ReturnType<typeof buildAss>, from: number, to: number) => ass.head + ass.lines.filter(l => l.b > from && l.a < to)
   .map(l => `Dialogue: ${l.style === 'Shape' ? 0 : 1},${assTime(Math.max(0, l.a - from))},${assTime(Math.min(to, l.b) - from)},${l.style},,0,0,0,,${l.head ? l.head(l.a >= from, l.b <= to) : ''}${l.text}`).join('\n') + '\n'
 
 async function pool<T>(items: T[], n: number, signal: AbortSignal, fn: (x: T, i: number) => Promise<void>) {
@@ -104,6 +121,12 @@ const pad = (i: number) => String(i).padStart(4, '0')
 function musicFile(id: string) {
   for (const d of ['../../../frontend/public/media', '../../../frontend/dist/media']) { const f = path.resolve(import.meta.dirname, d, `music-${id}.m4a`); if (fs.existsSync(f)) return f }
   return null
+}
+/** The footage for a B-roll asset: a built-in clip, or a stock clip fetched into storage. */
+function brollFile(asset: string) {
+  const lib = BROLL_LIBRARY.find(x => x.id === asset)
+  if (lib) for (const d of ['../../../frontend/public/media', '../../../frontend/dist/media']) { const f = path.resolve(import.meta.dirname, d, `${lib.clip}.mp4`); if (fs.existsSync(f)) return f }
+  const stock = stockFile(asset); return stock && fs.existsSync(stock) ? stock : null
 }
 /** One gain for the whole render (aiming at -14 LUFS, the level YouTube and Shorts normalise to). */
 const gainFor = (lufs: number | null | undefined) => (lufs == null ? 0 : Math.max(-12, Math.min(18, -14 - lufs)))
@@ -135,8 +158,16 @@ register('render', async ({ payload, progress, signal }) => {
   const H = opts.resolution === 'source' ? 0 : Number(opts.resolution)
   const [vw, vh] = vertical ? (H && H < 1080 ? [720, 1280] : [1080, 1920]) : [0, 0]
   // video chain: crop to 9:16 for Shorts, otherwise scale down (never up) to the chosen height
-  const vchain = vertical ? `crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale=${vw}:${vh},setsar=1`
-    : H ? `scale=-2:'min(${H},ih)',setsar=1` : 'scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1'
+  // older uploads have no motion track yet: work it out once from the proxy and keep it
+  if (vertical && raw && !raw.focus && hasVideo && asset.proxy && fs.existsSync(asset.proxy)) {
+    raw.focus = await motionTrack(asset.proxy, signal).catch(() => undefined)
+    if (raw.focus) await db.prepare('UPDATE projects SET index_json = ? WHERE id = ?').run(JSON.stringify(raw), p.id)
+  }
+  // Shorts follow the action: each clip gets one steady crop centred where the motion is (see shared/reframe.ts)
+  const cxOf = ranges.map(iv => vertical ? focusFor(raw?.focus, iv.s, iv.e) : 0.5)
+  const reframed = cxOf.filter(c => c !== 0.5).length
+  const vchainFor = (k: number) => vertical ? `crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':'max(0,min(iw-ow,iw*${(cxOf[k] ?? 0.5).toFixed(3)}-ow/2))':'(ih-oh)/2',scale=${vw}:${vh},setsar=1` : vchain
+  const vchain = vertical ? '' : H ? `scale=-2:'min(${H},ih)',setsar=1` : 'scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1'
   // audio-only uploads (podcasts) get a waveform picture so the export is still a video
   const waveSize = vertical ? `${vw}x${vh}` : `${H ? Math.round(H * 16 / 9 / 2) * 2 : 1920}x${H || 1080}`
   const mix = state.audio ?? { studio: false, music: null, musicVol: 0.5 }
@@ -147,13 +178,26 @@ register('render', async ({ payload, progress, signal }) => {
   const ix = raw && raw.source !== 'segments' ? buildIndex(raw) : null
   const capLook = (state.cap.on || vertical) && ix ? resolveLook(state.cap.style, state.cap.look, vertical) : null
   const texts = vertical ? [] : state.texts ?? []
-  const ass = capLook || texts.length ? buildAss(ix, ranges, capLook, vertical, state.cap.edits, texts) : null
+  const ass = capLook || texts.length ? buildAss(ix, ranges, capLook, vertical, state.cap.edits, texts, state.cap.tr?.lines) : null
   // colour look and transitions
   const grade = lookInfo(state.fx?.look)
   const lookChain = grade ? ',' + grade.ff + ('bars' in grade && grade.bars && !vertical ? ',drawbox=x=0:y=0:w=iw:h=ih*0.1:color=black:t=fill,drawbox=x=0:y=ih*0.9:w=iw:h=ih*0.1:color=black:t=fill' : '') : ''
   const seams = new Map(seamTransitions(ranges, state.fx).map(sm => [sm.k, sm]))
   let transOn = hasVideo
+  // B-roll windows on the output timeline (the main edit only: Shorts are reframed close-ups)
+  const brollWins = vertical ? [] : (state.broll ?? []).flatMap(b => {
+    const file = brollFile(b.asset); if (!file) return []
+    const a = srcToTl(ranges, b.anchor); return a < seqDur(ranges) ? [{ a, b: Math.min(seqDur(ranges), a + b.dur), file }] : []
+  })
+  let brollUsed = 0
+  // the size of the main picture after scaling, so B-roll can be cropped to cover it exactly
+  let outW = 1920, outH = 1080
+  if (brollWins.length) {
+    const sw = asset.width || (await probe(src)).width, sh = asset.height || (await probe(src)).height
+    outH = H ? Math.min(H, sh) : sh; outH -= outH % 2; outW = Math.round(sw * outH / sh / 2) * 2
+  }
   let burn = !!ass; let note: string | null = null
+  const fontsdir = ass ? fontsFor(dir) : null
   const offsets: number[] = []; { let acc = 0; for (const sg of segs) { offsets.push(acc); acc += sg.e - sg.s } }
   let done = 0
   await pool(segs, config.renderWorkers, signal, async (sg, i) => {
@@ -165,19 +209,36 @@ register('render', async ({ payload, progress, signal }) => {
     const achain = studio ? `highpass=f=80,afftdn=nf=-25,equalizer=f=250:t=q:w=1:g=-2.5,equalizer=f=3500:t=q:w=1.2:g=3,acompressor=threshold=-22dB:ratio=3:attack=5:release=150:makeup=2,volume=${gain.toFixed(2)}dB,alimiter=limit=0.89,${fades}` : fades
     const aout = hasAudio ? ['-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', '160k'] : ['-an']
     for (let attempt = 1; ; attempt++) {
-      const sub = burn ? `,subtitles=${subs}` : ''
+      const sub = burn ? `,subtitles=${subs}${fontsdir ? `:fontsdir=${fontsdir}` : ''}` : ''
       let args: string[]
       const seam = transOn && sg.first ? seams.get(sg.k) : undefined
-      if (hasVideo && seam) {
-        // the last frame of the shot before, held and blended into this one; the length does not change
-        const D = Math.min(seam.ms, (sg.e - sg.s) - 100) / 1000, prevEnd = ranges[sg.k - 1].e / 1000
-        const prep = `${vchain}${lookChain},fps=30,format=yuv420p,settb=1/30`
-        args = ['-y', '-ss', (sg.s / 1000).toFixed(3), '-t', d.toFixed(3), '-i', src, '-ss', Math.max(0, prevEnd - 0.2).toFixed(3), '-t', '0.2', '-i', src, '-filter_complex',
-          `[1:v]${prep},reverse,trim=end_frame=1,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${(D + 0.1).toFixed(3)}[a];[0:v]${prep},setpts=PTS-STARTPTS[b];` +
-          `[a][b]xfade=transition=${transitionInfo(seam.kind)!.xfade}:duration=${D.toFixed(3)}:offset=0${sub}[v]` + (hasAudio ? `;[0:a]${achain}[au]` : ''),
-          '-map', '[v]', ...(hasAudio ? ['-map', '[au]'] : []), '-r', '30', '-t', d.toFixed(3)]
-      } else if (hasVideo) {
-        args = ['-y', '-ss', (sg.s / 1000).toFixed(3), '-i', src, '-t', d.toFixed(3), '-vf', vchain + lookChain + sub, ...(hasAudio ? ['-af', achain] : []), '-r', '30']
+      if (hasVideo) {
+        // one filter graph per segment: the shot, a transition in from the shot before, B-roll on top, then captions
+        const prepFor = (k: number) => `${vchainFor(k)}${lookChain},fps=30,format=yuv420p,settb=1/30`
+        const prep = prepFor(sg.k)
+        const inputs = ['-ss', (sg.s / 1000).toFixed(3), '-t', d.toFixed(3), '-i', src]
+        const g: string[] = [`[0:v]${prep},setpts=PTS-STARTPTS[m0]`]
+        let cur = 'm0', n = 1
+        if (seam) {
+          const D = Math.min(seam.ms, (sg.e - sg.s) - 100) / 1000, prevEnd = ranges[sg.k - 1].e / 1000
+          inputs.push('-ss', Math.max(0, prevEnd - 0.2).toFixed(3), '-t', '0.2', '-i', src)
+          g.push(`[${n}:v]${prepFor(sg.k - 1)},reverse,trim=end_frame=1,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${(D + 0.1).toFixed(3)}[pa]`, `[pa][${cur}]xfade=transition=${transitionInfo(seam.kind)!.xfade}:duration=${D.toFixed(3)}:offset=0[mx]`)
+          cur = 'mx'; n++
+        }
+        // B-roll that falls inside this segment, scaled to cover the frame and laid over its window
+        const segFrom = offsets[i], segTo = offsets[i] + (sg.e - sg.s)
+        for (const b of brollWins) {
+          const from = Math.max(b.a, segFrom), to = Math.min(b.b, segTo); if (to - from < 40) continue
+          const inner = (from - b.a) / 1000, at = (from - segFrom) / 1000, len = (to - from) / 1000
+          inputs.push('-stream_loop', '-1', '-ss', inner.toFixed(3), '-t', len.toFixed(3), '-i', b.file)
+          g.push(`[${n}:v]${lookChain ? lookChain.slice(1) + ',' : ''}fps=30,format=yuv420p,setsar=1,setpts=PTS-STARTPTS+${at.toFixed(3)}/TB[b${n}]`,
+            `[b${n}]scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},setsar=1[bs${n}]`,
+            `[${cur}][bs${n}]overlay=x=0:y=0:eof_action=pass:enable='between(t,${at.toFixed(3)},${(at + len).toFixed(3)})'[o${n}]`)
+          cur = `o${n}`; n++; brollUsed++
+        }
+        g.push(`[${cur}]null${sub}[v]`)
+        if (hasAudio) g.push(`[0:a]${achain}[au]`)
+        args = ['-y', ...inputs, '-filter_complex', g.join(';'), '-map', '[v]', ...(hasAudio ? ['-map', '[au]'] : []), '-r', '30', '-t', d.toFixed(3)]
       } else {
         args = ['-y', '-ss', (sg.s / 1000).toFixed(3), '-i', src, '-t', d.toFixed(3), '-filter_complex',
           `[0:a]asplit[a1][a2];[a1]showwaves=s=${waveSize}:mode=cline:rate=30:colors=0xF7BE4A,format=yuv420p${sub}[v];[a2]${achain}[a]`, '-map', '[v]', '-map', '[a]']
@@ -218,7 +279,9 @@ register('render', async ({ payload, progress, signal }) => {
   if (studio) note = [note, `Studio sound: cleaned and levelled (${gain >= 0 ? '+' : ''}${gain.toFixed(1)} dB).`].filter(Boolean).join(' ')
   if (music) note = [note, 'Music bed mixed under the voice.'].filter(Boolean).join(' ')
   if (transOn && seams.size) note = [note, `${seams.size} transition${seams.size > 1 ? 's' : ''} rendered.`].filter(Boolean).join(' ')
+  if (brollUsed) note = [note, 'B-roll laid over the edit.'].filter(Boolean).join(' ')
   if (grade) note = [note, `${grade.label} colour look applied.`].filter(Boolean).join(' ')
+  if (reframed) note = [note, `Reframed ${reframed} clip${reframed > 1 ? 's' : ''} to follow the action.`].filter(Boolean).join(' ')
   await update(r.id, { status: 'ready', progress: 1, file_path: final, size: fs.statSync(final).size, duration: info.duration, note })
   return { file: final, expected: seqDur(ranges), duration: info.duration }
 })

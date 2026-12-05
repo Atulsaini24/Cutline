@@ -2,7 +2,7 @@
 // append-only log; the current timeline is the result of replaying the active part of the log.
 // Shared by the browser (optimistic apply) and the server (authoritative validation).
 import type { Range } from './types'
-import { CAPTION_STYLES, LOOK_IDS, TRANSITION_IDS, defaultFx, lookError, textError, type CaptionLook, type CaptionPreset, type Fx, type LookId, type TextOverlay, type TransitionKind } from './fx'
+import { CAPTION_STYLES, LOOK_IDS, TRANSITION_IDS, defaultFx, lookError, textError, type CaptionLook, type CaptionPreset, type CaptionTranslation, type Fx, type LookId, type TextOverlay, type TransitionKind } from './fx'
 
 export type Author = 'user' | 'agent'
 export interface By { author: Author; runId: string | null; id: string; split?: boolean }
@@ -22,7 +22,7 @@ export interface TimelineState {
   v1: Interval[]
   removed: Removed[]
   broll: BrollClip[]
-  cap: { on: boolean; style: CaptionStyle; edits: Record<number, string>; look?: Partial<CaptionLook> }
+  cap: { on: boolean; style: CaptionStyle; edits: Record<number, string>; look?: Partial<CaptionLook>; tr?: CaptionTranslation | null }
   shorts: Short[]
   markers: Marker[]
   audio: AudioMix
@@ -53,7 +53,9 @@ export type TimelineOp =
   | { type: 'setAudio'; p: Partial<AudioMix> }
   | { type: 'setTransition'; p: { at: number; kind: TransitionKind | null } }
   | { type: 'setTransitionAll'; p: { kind: TransitionKind | null } }
+  | { type: 'setTransitionLength'; p: { ms: number | null } }
   | { type: 'captionLook'; p: Partial<CaptionLook> }
+  | { type: 'captionTranslate'; p: { tr: CaptionTranslation | null } }
   | { type: 'setLook'; p: { look: LookId | null } }
   | { type: 'addText'; p: TextOverlay }
   | { type: 'updateText'; p: Partial<TextOverlay> & { id: string } }
@@ -62,7 +64,7 @@ export type TimelineOp =
 export type OpRecord = TimelineOp & { id: string; version: number; author: Author; runId?: string | null; label: string; at: number }
 export type NewOp = TimelineOp & { author: Author; runId?: string | null; label: string }
 
-export const OP_TYPES = ['cut', 'deleteClip', 'split', 'trim', 'restore', 'addBroll', 'removeBroll', 'moveBroll', 'captionEdit', 'captionStyle', 'captionsOn', 'addShorts', 'removeShort', 'addMarker', 'removeMarker', 'setState', 'revertRun', 'setAudio', 'setTransition', 'setTransitionAll', 'captionLook', 'setLook', 'addText', 'updateText', 'removeText'] as const
+export const OP_TYPES = ['cut', 'deleteClip', 'split', 'trim', 'restore', 'addBroll', 'removeBroll', 'moveBroll', 'captionEdit', 'captionStyle', 'captionsOn', 'addShorts', 'removeShort', 'addMarker', 'removeMarker', 'setState', 'revertRun', 'setAudio', 'setTransition', 'setTransitionAll', 'setTransitionLength', 'captionLook', 'captionTranslate', 'setLook', 'addText', 'updateText', 'removeText'] as const
 
 export const initState = (duration: number): TimelineState => ({
   duration,
@@ -136,7 +138,9 @@ export function applyOp(st: TimelineState, op: OpRecord) {
     case 'setAudio': st.audio = { ...(st.audio ?? defaultAudio()), ...op.p }; break
     case 'setTransition': { const t = { ...st.fx.trans }; if (op.p.kind) t[String(op.p.at)] = op.p.kind; else if (st.fx.transAll) t[String(op.p.at)] = 'none' as TransitionKind; else delete t[String(op.p.at)]; st.fx = { ...st.fx, trans: t }; break }
     case 'setTransitionAll': st.fx = { ...st.fx, trans: {}, transAll: op.p.kind }; break
+    case 'setTransitionLength': st.fx = { ...st.fx, transMs: op.p.ms }; break
     case 'captionLook': st.cap.look = { ...(st.cap.look ?? {}), ...op.p }; break
+    case 'captionTranslate': st.cap.tr = op.p.tr; break
     case 'setLook': st.fx = { ...st.fx, look: op.p.look }; break
     case 'addText': st.texts.push({ ...op.p }); st.texts.sort((a, b) => a.at - b.at); break
     case 'updateText': { const t = st.texts.find(x => x.id === op.p.id); if (t) Object.assign(t, op.p); st.texts.sort((a, b) => a.at - b.at); break }
@@ -196,7 +200,14 @@ export function validateOp(st: TimelineState, op: NewOp, log: OpRecord[] = []): 
     }
     case 'setTransition': return num(op.p.at) && op.p.at >= 0 && op.p.at <= d && (op.p.kind === null || TRANSITION_IDS.includes(op.p.kind)) ? null : 'Unknown transition, or the cut is outside the recording.'
     case 'setTransitionAll': return op.p.kind === null || TRANSITION_IDS.includes(op.p.kind) ? null : 'Unknown transition.'
+    case 'setTransitionLength': return op.p.ms === null || (num(op.p.ms) && op.p.ms >= 150 && op.p.ms <= 2000) ? null : 'Transition length must be between 0.15 and 2 seconds.'
     case 'captionLook': return Object.keys(op.p ?? {}).length ? lookError(op.p) : 'Nothing to change in the captions.'
+    case 'captionTranslate': {
+      const tr = op.p.tr; if (tr === null) return null
+      if (!tr || typeof tr.lang !== 'string' || !tr.lang.trim() || tr.lang.length > 40 || typeof tr.lines !== 'object') return 'Translation is malformed.'
+      const lines = Object.entries(tr.lines)
+      return lines.length <= 5000 && lines.every(([k, v]) => Number.isInteger(+k) && typeof v === 'string' && v.length <= 600) ? null : 'Translation has a bad line.'
+    }
     case 'setLook': return op.p.look === null || LOOK_IDS.includes(op.p.look) ? null : 'Unknown colour look.'
     case 'addText': return typeof op.p.id === 'string' && op.p.id && !st.texts.some(t => t.id === op.p.id) ? textError(op.p, d) : 'Text needs a new id.'
     case 'updateText': return st.texts.some(t => t.id === op.p.id) ? textError(op.p, d, true) : 'That text does not exist.'

@@ -4,7 +4,7 @@ import { AudioLines, Bookmark, Captions as CapIcon, Film, Keyboard, Layers, Magn
 import clsx from 'clsx'
 import { pendingItems, useEditor, usePlayback } from '../../store/editor'
 import { amp, BROLL, INDEX, isSample, nearestBoundary, SENTS, sentAt, snippet, speaker, SRC_DUR, WORDS } from '../../lib/sample'
-import { BROLL_CLIP, DEMO_MAIN, poster } from './Preview'
+import { brollPoster, DEMO_MAIN, poster, stockMeta } from './Preview'
 import { gapBefore, keptIn, seqDur, srcToTl, tlToSrc, type NewOp } from '../../lib/timeline'
 import { fmt, fmtShort, secs } from '../../lib/format'
 import { IconButton, Kbd } from '../ui'
@@ -240,7 +240,8 @@ export default function Timeline() {
         <span className="ml-1.5"><PaceButton pace={pace} ranges={ranges} /></span>
         <span className="hidden md:inline ml-1 text-[12px] text-fog-500 truncate min-w-0">{info}</span>
         <div className="ml-auto flex items-center gap-1 shrink-0">
-          <div className="relative">
+          {/* phones have no keyboard: the shortcuts card stays on bigger screens */}
+          <div className="relative hidden md:block">
             <IconButton label="Keyboard shortcuts" onClick={() => setKeys(o => !o)} className={clsx('w-7 h-7', keys && 'text-fog-100 bg-ink-750')}><Keyboard size={15} /></IconButton>
             <AnimatePresence>
               {keys && (
@@ -255,9 +256,9 @@ export default function Timeline() {
               )}
             </AnimatePresence>
           </div>
-          <span className="w-px h-5 bg-ink-700 mx-1" />
+          <span className="hidden md:inline-block w-px h-5 bg-ink-700 mx-1" />
           <IconButton label="Zoom out" onClick={() => setZoom(z => Math.max(0, z - 20))} className="w-7 h-7"><Minus size={14} /></IconButton>
-          <input type="range" min={0} max={100} value={zoom} onChange={e => setZoom(+e.target.value)} aria-label="Zoom" className="w-20 md:w-24 accent-[#FF7B3D]" />
+          <input type="range" min={0} max={100} value={zoom} onChange={e => setZoom(+e.target.value)} aria-label="Zoom" className="w-14 sm:w-20 md:w-24 accent-[#FF7B3D]" />
           <IconButton label="Zoom in (Ctrl/⌘ + scroll)" onClick={() => setZoom(z => Math.min(100, z + 20))} className="w-7 h-7"><Plus size={14} /></IconButton>
         </div>
       </div>
@@ -287,8 +288,8 @@ export default function Timeline() {
                     <motion.div key={b.id} data-broll={b.id} layout transition={spring} initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: .8 }}
                       className={clsx('absolute top-1 bottom-1 rounded overflow-hidden pl-1 pr-2 gap-1.5 text-[11px] font-medium flex items-center cursor-grab active:cursor-grabbing bg-[#1B2F2B] ring-1 ring-inset ring-jade-400/40 text-fog-100', sel?.kind === 'broll' && sel.id === b.id && 'ring-2 ring-fog-100')}
                       style={{ left: a * k, width: b.dur * k }}>
-                      <img src={poster(BROLL_CLIP[b.asset] ?? 'mic')} alt="" className="h-full max-h-[20px] aspect-video rounded-[2px] object-cover shrink-0" draggable={false} />
-                      <span className="truncate">{asset?.name ?? 'B-roll'}</span></motion.div>
+                      <img src={brollPoster(b.asset)} alt="" className="h-full max-h-[20px] aspect-video rounded-[2px] object-cover shrink-0" draggable={false} />
+                      <span className="truncate">{asset?.name ?? stockMeta()[b.asset]?.name ?? 'B-roll'}</span></motion.div>
                   )
                 })}
                 {!isShort && (tl.texts ?? []).map(o => {

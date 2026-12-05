@@ -11,8 +11,9 @@ import { fmtShort, secs } from '../../lib/format'
 import { DEMO_MAIN, poster } from './Preview'
 import { Pill } from '../ui'
 import { FONT } from '../../lib/fxdraw'
+import { BrandKitCard, ThumbnailMaker } from './Brand'
 import {
-  LOOKS, TEXT_KINDS, TRANSITIONS, captionPresets, resolveLook, seamTransitions, transitionInfo,
+  LANGUAGES, LOOKS, TEXT_KINDS, TRANSITIONS, captionPresets, resolveLook, seamTransitions, transitionInfo,
   type CapAnim, type CapFont, type CaptionLook, type CaptionPreset, type LookId, type TextKind, type TextOverlay, type TransitionKind,
 } from '../../../../shared/fx'
 
@@ -80,7 +81,9 @@ function PresetTile({ id, active, onPick }: { id: CaptionPreset; active: boolean
 }
 
 export function CaptionsPanel() {
-  const { tl, commit } = useEditor()
+  const { tl, commit, translateCaptions } = useEditor()
+  const [langBusy, setLangBusy] = useState<string | null>(null)
+  const tr = tl.cap.tr ?? null
   const look = resolveLook(tl.cap.style, tl.cap.look)
   const custom = Object.keys(tl.cap.look ?? {}).length > 0
   const [q, setQ] = useState('')
@@ -124,21 +127,32 @@ export function CaptionsPanel() {
           <Chips label="Background" value={look.box} onChange={v => set('box', v, v ? 'background box' : 'no box')} options={[{ id: true, label: 'Box' }, { id: false, label: 'No box' }]} />
         </div>
       </Section>
+      <Section title="Language" hint="Captions in another language, written by the AI from what was said. The video and voice stay as they are.">
+        <div className="flex items-center gap-2">
+          <select value={langBusy ?? tr?.lang ?? ''} disabled={!!langBusy} aria-label="Caption language"
+            onChange={async e => { const v = e.target.value || null; setLangBusy(v ?? 'Original'); await translateCaptions(v); setLangBusy(null) }}
+            className="h-8 flex-1 rounded-md bg-ink-800 border border-ink-600 text-[12.5px] px-2 outline-none focus:border-accent-400 disabled:opacity-60">
+            <option value="">Original (as spoken)</option>
+            {LANGUAGES.map(l => <option key={l} value={l}>{l}</option>)}
+          </select>
+          {langBusy && <span className="text-[11.5px] text-fog-400 inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded-full border-2 border-accent-400 border-r-transparent animate-spin" />Translating</span>}
+        </div>
+      </Section>
       <section className="px-4 pt-4">
         <div className="flex items-center gap-2"><h3 className="text-[13px] font-semibold">Edit the words</h3><span className="text-[11.5px] text-fog-500">{Object.keys(tl.cap.edits).length} edited</span></div>
         <p className="text-[12px] text-fog-500 mt-0.5 mb-2">Fix spelling, rephrase, or clear a line to hide that caption. Cuts update captions on their own.</p>
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Find a caption…" aria-label="Find a caption" className="w-full h-8 rounded-md bg-ink-850 border border-ink-600 px-2.5 text-[12.5px] outline-none focus:border-accent-400 mb-1" />
         <div className="grid">
           {shown.map(({ s, kept, edited }) => {
-            const text = edited ?? kept
+            const text = tr ? tr.lines[s.i] ?? edited ?? kept : edited ?? kept
             return (
               <div key={s.i} className="grid grid-cols-[46px_1fr_auto] gap-2 py-1.5 border-t border-ink-750 items-start">
                 <button onClick={() => jump(s.s)} title="Jump here" className="pt-1.5 text-left text-[11.5px] text-fog-500 hover:text-accent-300 font-mono">{fmtShort(srcToTl(tl.v1, s.s))}{edited != null && <span className="block mt-1"><Pill tone="user">{edited ? 'Edited' : 'Hidden'}</Pill></span>}</button>
                 <textarea defaultValue={text} key={text} rows={1} aria-label={`Caption ${s.i + 1}`} placeholder="(hidden)"
                   onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); (e.target as HTMLTextAreaElement).blur() } }}
-                  onBlur={e => { const v = e.target.value.trim(); if (v !== text) commit([op({ type: 'captionEdit', label: v ? `Edited caption “${v.slice(0, 28)}${v.length > 28 ? '…' : ''}”` : 'Hid a caption', p: { sent: s.i, text: v } })]) }}
+                  onBlur={e => { const v = e.target.value.trim(); if (v !== text && tr) { commit([op({ type: 'captionTranslate', label: `Edited ${tr.lang} caption`, p: { tr: { ...tr, lines: { ...tr.lines, [s.i]: v } } } })]); return } if (v !== text) commit([op({ type: 'captionEdit', label: v ? `Edited caption “${v.slice(0, 28)}${v.length > 28 ? '…' : ''}”` : 'Hid a caption', p: { sent: s.i, text: v } })]) }}
                   className="w-full resize-none rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-[13px] leading-snug hover:border-ink-600 focus:border-accent-400 focus:bg-ink-800 outline-none" style={{ fieldSizing: 'content' } as any} />
-                {edited != null ? <button onClick={() => commit([op({ type: 'captionEdit', label: 'Restored a caption', p: { sent: s.i, text: kept } })])} title="Back to what was said" aria-label="Restore the original caption" className="mt-1 w-6 h-6 grid place-items-center rounded text-fog-500 hover:text-fog-100 hover:bg-ink-750"><RotateCcw size={12} /></button> : <span className="w-6" />}
+                {edited != null && !tr ? <button onClick={() => commit([op({ type: 'captionEdit', label: 'Restored a caption', p: { sent: s.i, text: kept } })])} title="Back to what was said" aria-label="Restore the original caption" className="mt-1 w-6 h-6 grid place-items-center rounded text-fog-500 hover:text-fog-100 hover:bg-ink-750"><RotateCcw size={12} /></button> : <span className="w-6" />}
               </div>
             )
           })}
@@ -202,11 +216,15 @@ export function EffectsPanel() {
   return (
     <div className="pb-10">
       <style>{TT_CSS}</style>
+      <BrandKitCard />
       <Section title="Transitions" hint="Smooth the jumps between shots. Choose one for every cut, then change single cuts below or on the timeline.">
         <div className="grid grid-cols-4 gap-1.5">
           <TransitionTile kind={null} label="Plain cut" hint="No transition" active={!all} onPick={() => all && commit([op({ type: 'setTransitionAll', label: 'Transitions: plain cuts', p: { kind: null } })])} />
           {TRANSITIONS.map(t => <TransitionTile key={t.id} kind={t.id} label={t.label} hint={t.hint} active={all === t.id} onPick={() => all !== t.id && commit([op({ type: 'setTransitionAll', label: `Transitions: ${t.label} on every cut`, p: { kind: t.id } })])} />)}
         </div>
+        <Label>Length</Label>
+        <Chips label="Transition length" value={tl.fx?.transMs ?? 0} onChange={v => commit([op({ type: 'setTransitionLength', label: v ? `Transitions: ${(v / 1000).toFixed(2).replace(/0$/, '')} s` : 'Transitions: default length', p: { ms: v || null } })])}
+          options={[{ id: 250, label: 'Snappy', title: '0.25 s' }, { id: 0, label: 'Natural', title: 'Each transition’s own length' }, { id: 800, label: 'Slow', title: '0.8 s' }, { id: 1400, label: 'Dreamy', title: '1.4 s' }]} />
         {main && cuts.length > 0 && <>
           <Label>Each cut ({seams.length} with a transition)</Label>
           <div className="grid gap-1 max-h-[260px] overflow-y-auto pr-1">
@@ -289,6 +307,7 @@ export function EffectsPanel() {
           {!tl.texts?.length && <p className="text-[12px] text-fog-500">No text yet. Try a title at the start, or ask the AI: “add a lower third with Maya’s name”.</p>}
         </div>
       </Section>
+      <ThumbnailMaker />
     </div>
   )
 }

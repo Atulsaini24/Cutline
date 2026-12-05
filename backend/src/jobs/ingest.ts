@@ -4,7 +4,7 @@ import path from 'node:path'
 import { db, json, now, type Asset, type ProjectRow } from '../db'
 import { emit } from '../realtime'
 import { dirs, ensure } from '../storage'
-import { extractAudio, loudness, makePoster, makeProxy, peaks, probe, run, scenes, silences } from '../media/ffmpeg'
+import { extractAudio, loudness, makePoster, makeProxy, motionTrack, peaks, probe, run, scenes, silences } from '../media/ffmpeg'
 import { speechSegments, transcribe } from '../ai/transcribe'
 import { onFinalFailure, register } from './queue'
 import { buildIndex } from '../../../shared/analysis'
@@ -48,13 +48,14 @@ register('ingest', async ({ payload, progress, signal }) => {
   }
   progress(0.52, 'scenes')
   const sc = info.hasVideo ? await scenes(proxy).catch(() => []) : []
+  const focus = info.hasVideo ? await motionTrack(proxy, signal).catch(() => undefined) : undefined
 
   progress(0.56, 'transcript')
   const t = info.hasAudio ? await transcribe(asset.audio!, dir, info.duration, sil, f => progress(0.56 + f * 0.36, 'transcript')) : { words: [], source: 'segments' as const, engine: 'none', note: 'This file has no audio track.' }
   const words = t.words.length ? t.words : speechSegments(sil, info.duration)
 
   progress(0.94, 'analysis')
-  const raw: RawIndex = { id: pid, duration: info.duration, source: t.words.length ? t.source : 'segments', words, scenes: sc, silences: sil, peaks: pk, engine: t.engine, note: t.note }
+  const raw: RawIndex = { id: pid, duration: info.duration, source: t.words.length ? t.source : 'segments', words, scenes: sc, silences: sil, peaks: pk, focus, engine: t.engine, note: t.note }
   const ix = buildIndex(raw)
   await setProject(pid, { index_json: JSON.stringify(raw), asset_json: JSON.stringify(asset), status: 'ready' })
   progress(1, 'done')

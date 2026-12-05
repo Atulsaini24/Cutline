@@ -1,11 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Bookmark, ChevronRight, Plus } from 'lucide-react'
+import { Bookmark, ChevronRight, Loader2, Plus, Search } from 'lucide-react'
+import { toast } from 'sonner'
+import { req } from '../../lib/api'
+import { useSession } from '../../lib/session'
 import clsx from 'clsx'
 import { useEditor, usePlayback } from '../../store/editor'
 import { BROLL, SENTS, SRC_DUR, STATS } from '../../lib/sample'
 import { keptIn, srcToTl, tlToSrc, type CaptionStyle, type OpRecord } from '../../lib/timeline'
-import { BROLL_CLIP, DEMO_MAIN, poster } from './Preview'
+import { BROLL_CLIP, DEMO_MAIN, poster, rememberStock, type StockMeta } from './Preview'
 import { isSample } from '../../lib/sample'
 import { fmtShort, secs } from '../../lib/format'
 import { Button, Pill } from '../ui'
@@ -93,6 +96,62 @@ export function HistoryPanel() {
   )
 }
 
+/* ---------------- Stock footage (Pexels) ---------------- */
+interface StockClip { id: string; name: string; dur: number; thumb: string; preview: string | null; by: string; url: string }
+function StockSearch() {
+  const stock = useSession(s => s.stock); const online = useSession(s => s.serverUp)
+  const { seq, tl, commit, opN } = useEditor()
+  const [q, setQ] = useState(''); const [busy, setBusy] = useState(false); const [clips, setClips] = useState<StockClip[] | null>(null)
+  const [adding, setAdding] = useState<string | null>(null); const last = useRef('')
+  const search = async (e?: React.FormEvent) => {
+    e?.preventDefault(); const term = q.trim(); if (term.length < 2 || busy) return
+    last.current = term; setBusy(true)
+    try { const r = await req<{ clips: StockClip[] }>('GET', `/stock/search?q=${encodeURIComponent(term)}`); if (last.current === term) setClips(r.clips) }
+    catch (err: any) { toast.error(err.message ?? 'Search failed') } finally { setBusy(false) }
+  }
+  const add = async (c: StockClip) => {
+    if (seq !== 'main' || adding) return; setAdding(c.id)
+    try {
+      await req('POST', `/stock/${c.id}`) // downloaded once on the server, then used by the player and the export
+      const m: StockMeta = { name: c.name, thumb: c.thumb, by: c.by, url: c.url, dur: c.dur }; rememberStock(c.id, m)
+      const anchor = tlToSrc(tl.v1, usePlayback.getState().t); const dur = Math.min(6000, Math.max(1500, c.dur))
+      commit([{ type: 'addBroll', author: 'user', label: `Added stock B-roll “${c.name}”`, p: { id: 'b' + (opN + 1), asset: c.id, anchor, dur } }])
+      toast.success('Added at the playhead', { description: `Video by ${c.by} on Pexels` })
+    } catch (err: any) { toast.error(err.message ?? 'Couldn’t add that clip') } finally { setAdding(null) }
+  }
+  return (
+    <section>
+      <h3 className="text-[13px] font-semibold mb-0.5">Stock footage</h3>
+      <p className="text-[12px] text-fog-500 mb-2">Free clips from Pexels, searched by what you need: “coffee pouring”, “city at night”.</p>
+      {!online || !stock ? (
+        <div className="rounded-lg border border-dashed border-ink-600 px-3 py-2.5 text-[12px] text-fog-400 leading-snug">
+          {online ? <>Stock search is off. Add a free <b className="text-fog-200 font-medium">PEXELS_API_KEY</b> to <code className="text-fog-300">backend/.env</code> (get one at pexels.com/api), then restart the server.</> : 'Stock search needs the Cutline server running.'}
+        </div>
+      ) : <>
+        <form onSubmit={search} className="flex gap-1.5">
+          <label className="relative flex-1"><Search size={13} className="absolute left-2 top-1/2 -translate-y-1/2 text-fog-500" />
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search clips" aria-label="Search stock footage" className="w-full h-8 rounded-md bg-ink-800 border border-ink-600 pl-7 pr-2 text-[13px] outline-none focus:border-accent-400" /></label>
+          <button disabled={busy || q.trim().length < 2} className="h-8 px-3 rounded-md bg-ink-750 hover:bg-ink-700 text-[12.5px] disabled:opacity-40 inline-flex items-center gap-1">{busy ? <Loader2 size={13} className="animate-spin" /> : 'Search'}</button>
+        </form>
+        {clips && (clips.length ? (
+          <div className="grid grid-cols-2 gap-2.5 mt-2.5">
+            {clips.map(c => (
+              <button key={c.id} onClick={() => add(c)} disabled={seq !== 'main' || !!adding} title={`${c.name}, by ${c.by}`}
+                className="group text-left rounded-lg bg-ink-850 border border-ink-700 p-1.5 disabled:opacity-50">
+                <div className="relative overflow-hidden rounded-md"><img src={c.thumb} alt="" loading="lazy" className="w-full aspect-video object-cover transition group-hover:scale-105" />
+                  <span className="absolute inset-0 grid place-items-center bg-black/45 opacity-0 group-hover:opacity-100 transition text-[12px] font-semibold">{adding === c.id ? <Loader2 size={16} className="animate-spin" /> : 'Add at playhead'}</span>
+                  <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-[10.5px]">{secs(c.dur)}</span></div>
+                <div className="px-1 pt-1 text-[11px] text-fog-400 truncate">by {c.by}</div>
+              </button>
+            ))}
+          </div>
+        ) : <p className="text-[12px] text-fog-500 mt-2">No clips for that. Try a simpler word.</p>)}
+        <p className="text-[11px] text-fog-500 mt-2">Videos provided by <a href="https://www.pexels.com" target="_blank" rel="noreferrer" className="underline hover:text-fog-300">Pexels</a>.</p>
+      </>}
+    </section>
+  )
+}
+
 /* ---------------- Media ---------------- */
 export function MediaPanel() {
   const { title, seq, tl, commit, opN } = useEditor()
@@ -140,6 +199,7 @@ export function MediaPanel() {
         </div>
         <p className="text-[12px] text-fog-500 mt-2">B-roll stays attached to its moment when you cut around it.</p>
       </section>
+      <StockSearch />
     </div>
   )
 }

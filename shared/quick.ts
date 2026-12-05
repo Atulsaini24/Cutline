@@ -25,12 +25,28 @@ const STYLE_WORDS: [RegExp, CaptionPreset][] = [
 ]
 const word = (s: string) => s.toLowerCase().replace(/[“”"]/g, '"')
 
-export interface QuickResult { extras: PlanExtras; said: string[] }
+/** cuts: whole sentences to remove (source ms), for "cut that" while watching */
+export interface QuickResult { extras: PlanExtras; said: string[]; cuts?: { s: number; e: number; reason: string }[] }
 
 export interface QuickCtx { st: TimelineState; ix?: MediaIndex; playheadSrc?: number; quotes?: string[] }
 /** Understand one clause; false if it isn't a pure style, sound or text request. */
-function clause(c: string, ctx: QuickCtx, ex: PlanExtras, said: string[]): boolean {
+function clause(c: string, ctx: QuickCtx, ex: PlanExtras, said: string[], cuts: NonNullable<QuickResult['cuts']>): boolean {
   const st = ctx.st
+  // "cut that" while watching: the sentence that was just playing
+  if (/^(cut|remove|delete|drop|lose|kill|trim|get rid of) (that|this|it|that (bit|line|part|sentence)|the last (bit|line|part|sentence)|what (he|she|they|i|you) just said)( out)?$/.test(c) || /^(cut|delete) (that|this)$/.test(c)) {
+    if (!ctx.ix || ctx.playheadSrc === undefined) return false
+    const at = ctx.playheadSrc, S = ctx.ix.sentences
+    const kept = (x: typeof S[number]) => x.w.some(w => st.v1.some(iv => (w.s + w.e) / 2 >= iv.s && (w.s + w.e) / 2 < iv.e))
+    // the sentence playing now, unless it only just started: then the one before it
+    let k = -1; for (let i = 0; i < S.length; i++) if (S[i].s <= at) k = i
+    if (k > 0 && at - S[k].s < 700) k--
+    while (k >= 0 && !kept(S[k])) k--
+    if (k < 0) return false
+    const nx = S[k + 1], s0 = S[k].s, e0 = nx ? Math.max(S[k].e, nx.s - 250) : S[k].e
+    const words = S[k].w.map(w => w.text).join(' ')
+    cuts.push({ s: s0, e: e0, reason: 'You said cut that' })
+    said.push(`cut “${words.length > 48 ? words.slice(0, 46) + '…' : words}”`); return true
+  }
   // text on screen: needs the words in quotes (or a speaker's name for a lower third)
   if (/\b(title|heading|lower[- ]third|name ?tag|callout|call-out|pop-?up text|text on screen|on-screen text)\b/.test(c) && !/\btitle (ideas?|options?)|youtube|description|thumbnail/.test(c)) {
     const kind = /lower|name ?tag/.test(c) ? 'lower' : /call-?out|pop-?up/.test(c) ? 'callout' : 'title'
@@ -115,14 +131,14 @@ export function quickPlan(instruction: string, st: TimelineState, ctx: Omit<Quic
   const text = word(instruction.replace(/["“”]([^"“”]{1,120})["“”]/g, (_m, q: string) => `§${quotes.push(q.trim()) - 1}`)).replace(/^(please |can you |could you |i want (you )?to |let'?s |make it so )/, '').replace(/[.!?]+$/, '')
   if (text.length > 160 || /\?|\bwhat\b|\bwhere\b|\bwhy\b|\bhow\b|\bwho\b/.test(text)) return null
   const parts = text.split(/\s*(?:,|;|\band then\b|\bthen\b|\band also\b|\balso\b|\bplus\b|\band\b(?! white))\s*/).map(x => x.trim()).filter(Boolean)
-  const ex: PlanExtras = {}; const said: string[] = []
+  const ex: PlanExtras = {}; const said: string[] = []; const cuts: NonNullable<QuickResult['cuts']> = []
   // "pop captions in yellow and at the top": a clause without a subject belongs to the one before
   let topic = ''
   for (const p of parts) {
     const c: QuickCtx = { st, ...ctx, quotes }
-    if (!clause(p, c, ex, said) && !(topic && clause(`${topic} ${p}`, c, ex, said))) return null
+    if (!clause(p, c, ex, said, cuts) && !(topic && clause(`${topic} ${p}`, c, ex, said, cuts))) return null
     topic = /caption|subtitle/.test(p) ? 'captions' : /transition|cuts/.test(p) ? 'transitions' : /music/.test(p) ? 'music' : topic
   }
-  if (!Object.keys(ex).length) return null
-  return { extras: ex, said }
+  if (!Object.keys(ex).length && !cuts.length) return null
+  return { extras: ex, said, ...(cuts.length ? { cuts } : {}) }
 }

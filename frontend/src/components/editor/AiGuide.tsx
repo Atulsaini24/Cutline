@@ -34,17 +34,19 @@ function useIdeas(): Idea[] {
     if (!tl.audio?.music) out.push({ text: 'Add chill lo-fi music under the voice' })
     if (!tl.shorts.length) out.push({ text: 'Make three Shorts' })
     if (!tl.markers.length) out.push({ text: 'Add chapters' })
+    if (localStorage.getItem('cutline-brand')) out.unshift({ text: 'Apply my brand', why: 'saved look' })
+    out.push({ text: 'Rate my hook', why: 'first 10 seconds' })
     out.push({ text: 'What would you cut?' })
     return out.slice(0, 9)
   }, [tl, title])
 }
 
 const CAN: { icon: JSX.Element; title: string; examples: string[] }[] = [
-  { icon: <Scissors size={14} />, title: 'Cut and tighten', examples: ['Remove the ums and uhs', 'Cut the false starts', 'Shorten every pause over 1 second', 'Cut 0:20 to 0:35', 'Remove every “basically”', 'Keep it under 90 seconds'] },
-  { icon: <MessageCircleQuestion size={14} />, title: 'Ask about the video', examples: ['What is this video about?', 'Where do they talk about the mic?', 'What would you cut?', 'Give me feedback on the opening'] },
+  { icon: <Scissors size={14} />, title: 'Cut and tighten', examples: ['Cut that', 'Remove the ums and uhs', 'Cut the false starts', 'Shorten every pause over 1 second', 'Cut 0:20 to 0:35', 'Remove every “basically”', 'Keep it under 90 seconds'] },
+  { icon: <MessageCircleQuestion size={14} />, title: 'Ask about the video', examples: ['What is this video about?', 'Where do they talk about the mic?', 'What would you cut?', 'Rate my hook', 'Give me feedback on the opening'] },
   { icon: <Captions size={14} />, title: 'Captions', examples: ['Pop captions in yellow', 'Karaoke captions', 'Neon captions at the top', 'Captions in capitals, one word at a time', 'Turn off captions'] },
   { icon: <Blend size={14} />, title: 'Transitions and colour', examples: ['Add dissolves at every cut', 'Zoom transitions', 'Flash transitions', 'Make it cinematic', 'Warm colour look', 'Black and white'] },
-  { icon: <Type size={14} />, title: 'Text on screen', examples: ['Add a title “Home studio on a budget” at the start', 'Add a lower third for Maya as the host', 'Add a callout for the best tip'] },
+  { icon: <Type size={14} />, title: 'Text on screen', examples: ['Add a title “Home studio on a budget” at the start', 'Add a lower third for Maya as the host', 'Add a callout for the best tip', 'Apply my brand'] },
   { icon: <Music size={14} />, title: 'Sound', examples: ['Clean up the sound', 'Add chill lo-fi music', 'Calm ambient music instead', 'Make the music quieter', 'Remove the music'] },
   { icon: <Film size={14} />, title: 'Shorts, B-roll and publishing', examples: ['Make three Shorts', 'Add B-roll where it fits', 'Add chapters', 'Get it ready for YouTube'] },
 ]
@@ -127,7 +129,8 @@ export function AiGuide({ onPick, busy, full = false }: { onPick: (t: string) =>
               </button>
             ))}
           </div>
-          <p className="mt-2 text-[11px] text-fog-500">On the timeline: <b className="text-fog-300 font-medium">S</b> splits, drag a clip’s edge to trim, right-click a clip for more, and click a cut to restore it or pick a transition.</p>
+          <p className="mt-2 text-[11px] text-fog-500"><b className="text-fog-300 font-medium">While watching:</b> press Alt+Space and say “cut that” to drop the line that just played.</p>
+          <p className="mt-1 text-[11px] text-fog-500">On the timeline: <b className="text-fog-300 font-medium">S</b> splits, drag a clip’s edge to trim, right-click a clip for more, and click a cut to restore it or pick a transition.</p>
         </div>
       </>}
     </div>

@@ -2,12 +2,12 @@ import { create } from 'zustand'
 import { toast } from 'sonner'
 import { buildPlan, intentIsEmpty, parseIntent, planHasEdits, RULES_HELP, type Plan } from '../lib/agent'
 import { replayNow, seqDur, srcToTl, tlToSrc, keptIn, type NewOp, type OpRecord, type Range, type TimelineState } from '../lib/timeline'
-import { loadIndex, SAMPLE_RAW, snippet, WORDS } from '../lib/sample'
+import { loadIndex, SAMPLE_RAW, SENTS, snippet, WORDS } from '../lib/sample'
 import { clone, fmt } from '../lib/format'
 import { ApiError, clientId, onEvent, req, subscribe } from '../lib/api'
 import { useSession } from '../lib/session'
 import { quickPlan } from '../../../shared/quick'
-import { lookInfo, transitionInfo } from '../../../shared/fx'
+import { LANGUAGES, lookInfo, transitionInfo } from '../../../shared/fx'
 import { INDEX } from '../lib/sample'
 
 export interface ChatMsg {
@@ -48,7 +48,10 @@ interface EditorStore extends Persisted {
   setTitle: (t: string) => void
   setMarks: (m: Partial<{ in: number | null; out: number | null }>) => void
   cutTimelineRange: (a: number, b: number, label: string) => void
-  send: (text: string, opts?: { voice?: boolean }) => void
+  /** at: the source time the creator meant by "that" (where the playhead was when they started speaking) */
+  /** captions in another language (null: back to the original); resolves false if it failed */
+  translateCaptions: (lang: string | null) => Promise<boolean>
+  send: (text: string, opts?: { voice?: boolean; at?: number }) => void
   jumpTo: (src: number) => void
   addChapters: (chapters: { at: number; label: string }[]) => void
   applyPlan: (msgId: string) => void
@@ -202,6 +205,17 @@ export const useEditor = create<EditorStore>((set, get) => {
       if (ops.length) get().commit(ops)
     },
 
+    translateCaptions: async (lang) => {
+      const s = get()
+      if (!lang) { if (s.tl.cap.tr) s.commit([{ type: 'captionTranslate', author: 'user', label: 'Captions back in the original language', p: { tr: null } }]); return true }
+      const lines = SENTS.map(x => ({ i: x.i, text: s.tl.cap.edits[x.i] ?? x.w.filter(w => w.text !== '(speech)').map(w => w.text).join(' ') })).filter(l => l.text.trim())
+      try {
+        const r = await req<{ lang: string; lines: Record<number, string>; missing: number }>('POST', '/translate', { lang, lines })
+        get().commit([{ type: 'captionTranslate', author: 'agent', label: `Captions translated to ${lang}`, p: { tr: { lang, lines: r.lines } } }])
+        if (r.missing) toast(`${r.missing} line${r.missing > 1 ? 's' : ''} kept in the original language`)
+        return true
+      } catch (e) { toast.error('Translation failed', { description: (e as Error).message }); return false }
+    },
     send: (raw, opts = {}) => {
       const text = raw.trim(); const s = get(); if (!text || s.busy) return
       // the conversation so far, so "do the same for the ending" or "undo that" make sense to the AI
@@ -224,12 +238,28 @@ export const useEditor = create<EditorStore>((set, get) => {
         } else if (plan.answer || plan.moments?.length || plan.publish) updateMsg(id, { kind: 'answer', plan, provider })
         else updateMsg(id, { kind: 'text', text: plan.summary.includes(RULES_HELP.slice(0, 40)) ? plan.summary : [plan.note, 'Nothing left to change for that request: those parts of the timeline are already clean.'].filter(Boolean).join(' ') })
       }
+      // "Hindi captions", "translate the subtitles to Spanish", "captions back in English"
+      const tm = text.match(/\b(?:translate (?:the )?(?:captions|subtitles) (?:in)?to|(?:captions|subtitles) in|caption it in)\s+([a-z]+)|\b([a-z]+) (?:captions|subtitles)\b/i)
+      const lang = tm && LANGUAGES.find(l => l.toLowerCase() === (tm[1] ?? tm[2]).toLowerCase())
+      const backToOriginal = /\b(original|english) (captions|subtitles)|(captions|subtitles) (back )?(in|to) (the )?(original|english)/i.test(text) && !!s.tl.cap.tr
+      if ((lang || backToOriginal) && text.length < 80) {
+        updateMsg(id, { steps: [lang ? `Translating every caption line into ${lang}` : 'Switching captions back'] })
+        get().translateCaptions(lang ?? null).then(ok => { set({ busy: false }); updateMsg(id, { kind: 'text', text: ok ? (lang ? `Done: captions are now in ${lang}, in the player and in the export. Fix any line in the Captions tab, or say “captions back in English”.` : 'Done: captions are back in the original language.') : 'I couldn’t translate the captions just now. Try again in a moment.' }) })
+        return
+      }
+      // "apply my brand", "use my brand kit"
+      if (/\b(apply|use|add|put on)\b.{0,12}\bmy brand( kit)?\b|^my brand( kit)?$/i.test(text.trim()) && text.length < 60) {
+        import('../components/editor/Brand').then(m => { set({ busy: false }); updateMsg(id, { kind: 'text', text: m.applyBrand() }) })
+        return
+      }
       // style and sound requests ("dissolves at the cuts", "make it cinematic", "pop captions in yellow") are
       // understood right here in a millisecond and applied at once: no network, no waiting, one undo
-      const quick = quickPlan(text, s.tl, { ix: INDEX, playheadSrc: tlToSrc(s.ranges(), usePlayback.getState().t) })
+      const quick = s.seq === 'main' || !/\b(cut|remove|delete|drop|lose|kill|trim)\b/.test(text.toLowerCase()) ? quickPlan(text, s.tl, { ix: INDEX, playheadSrc: opts.at ?? tlToSrc(s.ranges(), usePlayback.getState().t) }) : null
       if (quick) {
         const list = quick.said.length > 1 ? `${quick.said.slice(0, -1).join(', ')} and ${quick.said[quick.said.length - 1]}` : quick.said[0]
-        const plan: Plan = { summary: `Done: ${list}.`, groups: [], shorts: [], items: [], total: 0, ms: 0, adjusted: 0, source: 'rules', extras: quick.extras }
+        const items = (quick.cuts ?? []).map(c => ({ group: 'Requested cuts', ...c }))
+        const ms = items.reduce((a, x) => a + x.e - x.s, 0)
+        const plan: Plan = { summary: `Done: ${list}.`, groups: items.length ? [{ name: 'Requested cuts', items, ms }] : [], shorts: [], items, total: items.length, ms, adjusted: 0, source: 'rules', extras: quick.extras }
         set({ busy: false }); updateMsg(id, { kind: 'plan', plan, preview: true, provider: 'instant' })
         setTimeout(() => get().applyPlan(id), 0)
         return

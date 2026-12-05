@@ -5,6 +5,7 @@ import ffprobe from 'ffprobe-static'
 
 const FFMPEG = (ffmpegPath as unknown as string) || 'ffmpeg'
 const FFPROBE = ffprobe.path || 'ffprobe'
+import { motionFocus } from '../../../shared/reframe'
 
 export class Cancelled extends Error { constructor() { super('Cancelled.') } }
 export function run(bin: 'ffmpeg' | 'ffprobe', args: string[], opts: { cwd?: string; onStderr?: (s: string) => void; onStdout?: (b: Buffer) => void; durationMs?: number; onProgress?: (p: number) => void; signal?: AbortSignal } = {}) {
@@ -75,4 +76,13 @@ export async function loudness(src: string, signal?: AbortSignal): Promise<numbe
   const m = /"input_i"\s*:\s*"(-?[\d.]+|-inf)"/.exec(stderr)
   if (!m || m[1] === '-inf') return null
   const v = Number(m[1]); return Number.isFinite(v) ? v : null
+}
+
+/** Where the action is, left to right, every 500 ms (0..1): tiny grey frames, motion between them. For reframing Shorts. */
+export async function motionTrack(src: string, signal?: AbortSignal): Promise<number[]> {
+  const w = 64, h = 36, chunks: Buffer[] = []
+  await run('ffmpeg', ['-i', src, '-an', '-vf', `fps=2,scale=${w}:${h},format=gray`, '-f', 'rawvideo', 'pipe:1'], { onStdout: b => chunks.push(b), signal })
+  const buf = Buffer.concat(chunks); const frames: Uint8Array[] = []
+  for (let i = 0; i + w * h <= buf.length; i += w * h) frames.push(new Uint8Array(buf.buffer, buf.byteOffset + i, w * h))
+  return motionFocus(frames, w, h)
 }

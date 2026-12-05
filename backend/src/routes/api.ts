@@ -12,10 +12,11 @@ import { cancelWhere, enqueue, publicJob, type JobRow } from '../jobs/queue'
 import { DEFAULT_RENDER_OPTIONS, publicRender, update as updateRender, type RenderOptions, type RenderRow } from '../jobs/render'
 import { commitOps, loadOps, OpError } from '../ops'
 import { planEdit, type Turn } from '../ai/agent'
-import { pingLlm } from '../ai/llm'
+import { chatJSON, pingLlm } from '../ai/llm'
 import { localWhisperAvailable, transcribeCommand } from '../ai/transcribe'
 import { MEDIA_EXT, rateLimit, userKey } from '../security'
 import { buildIndex } from '../../../shared/analysis'
+import { fetchStock, searchStock, stockFile, stockOn } from '../media/stock'
 import { initState, replay, seqDur, validateOp, type NewOp, type TimelineState } from '../../../shared/timeline'
 import { CAPTION_STYLES, LOOK_IDS, TRANSITION_IDS, lookError, textError, type TextOverlay } from '../../../shared/fx'
 import { buildSampleRaw } from '../../../shared/sample'
@@ -63,7 +64,7 @@ api.get('/health', wrap(async (_req, res) => {
   const p = providers(); const ai = providerDetails()
   // report what will actually run: "local" without the package installed means speech segments
   if (p.transcribe === 'local' && !(await localWhisperAvailable())) { p.transcribe = 'none'; ai.transcribe = { ...ai.transcribe, id: 'none', model: null, configured: false } }
-  res.json({ ok: true, version: '0.3.0', providers: p, ai })
+  res.json({ ok: true, version: '0.4.0', providers: p, ai, stock: stockOn() })
 }))
 api.get('/ai/status', requireUser, wrap(async (_req, res) => {
   const d = providerDetails()
@@ -263,10 +264,10 @@ api.post('/demo/agent', rateLimit('demo AI', 25, 15 * 60_000), wrap(async (req, 
   if (s && typeof s === 'object' && !validateOp(base, { type: 'setState', author: 'user', label: 'demo', p: { state: s } })) {
     const list = <T,>(x: unknown, n: number) => (Array.isArray(x) ? x.slice(0, n) as T[] : [])
     st = { ...base, v1: list(s.v1, 2000), removed: list(s.removed, 2000), broll: list(s.broll, 100), shorts: list(s.shorts, 50), markers: list(s.markers, 100),
-      cap: { on: s.cap?.on !== false, style: (CAPTION_STYLES as readonly string[]).includes(s.cap?.style) ? s.cap.style : 'clean', edits: {}, look: s.cap?.look && !lookError(s.cap.look) ? s.cap.look : {} } }
+      cap: { on: s.cap?.on !== false, style: (CAPTION_STYLES as readonly string[]).includes(s.cap?.style) ? s.cap.style : 'clean', edits: {}, look: s.cap?.look && !lookError(s.cap.look) ? s.cap.look : {}, tr: s.cap?.tr && !validateOp(base, { type: 'captionTranslate', author: 'user', label: 'demo', p: { tr: s.cap.tr } }) ? s.cap.tr : null } }
     // the creative layer, checked piece by piece so the AI only ever reads valid state
     const fx = s.fx && typeof s.fx === 'object' ? s.fx : {}
-    st.fx = { trans: {}, transAll: TRANSITION_IDS.includes(fx.transAll) ? fx.transAll : null, look: LOOK_IDS.includes(fx.look) ? fx.look : null }
+    st.fx = { trans: {}, transAll: TRANSITION_IDS.includes(fx.transAll) ? fx.transAll : null, look: LOOK_IDS.includes(fx.look) ? fx.look : null, transMs: typeof fx.transMs === 'number' && fx.transMs >= 150 && fx.transMs <= 2000 ? fx.transMs : null }
     if (fx.trans && typeof fx.trans === 'object') for (const [k, v] of Object.entries(fx.trans).slice(0, 500)) if (Number.isFinite(+k) && (TRANSITION_IDS.includes(v as string) || v === 'none')) st.fx.trans[k] = v as any
     st.texts = list<TextOverlay>(s.texts, 100).filter(t => t && typeof t.id === 'string' && !textError(t, base.duration))
     if (s.audio && typeof s.audio === 'object' && !validateOp(base, { type: 'setAudio', author: 'user', label: 'demo', p: s.audio })) st.audio = { ...base.audio, ...s.audio }
@@ -275,6 +276,42 @@ api.post('/demo/agent', rateLimit('demo AI', 25, 15 * 60_000), wrap(async (req, 
   const out = await planEdit(DEMO_IX, st, [], b.instruction, b.prefs ?? {}, step => steps.push(step), b.history)
   res.json({ plan: out.plan, steps, ms: Date.now() - t0, provider: out.provider, model: out.model })
 }))
+
+// Caption translation: every kept line, translated by the AI in batches, keyed by sentence number.
+api.post('/translate', rateLimit('caption translation', 12, 15 * 60_000), wrap(async (req, res) => {
+  const b = z.object({ lang: z.string().trim().min(2).max(40), lines: z.array(z.object({ i: z.number().int().min(0), text: z.string().max(600) })).min(1).max(3000) }).parse(req.body)
+  if (config.llm.id === 'none') { res.status(503).json({ error: 'Translation needs an AI provider. Add a free key in Settings.' }); return }
+  const out: Record<number, string> = {}; let provider = config.llm.id as string
+  for (let k = 0; k < b.lines.length; k += 120) {
+    const batch = b.lines.slice(k, k + 120)
+    const r = await chatJSON([
+      { role: 'system', content: `You translate video captions into ${b.lang}. Keep the meaning, tone and names; keep each line short and natural to read on screen. Reply with JSON only: {"lines": {"<number>": "<translation>"}} with one entry for every number given.` },
+      { role: 'user', content: JSON.stringify(Object.fromEntries(batch.map(l => [l.i, l.text]))) },
+    ], { maxTokens: 6000 })
+    provider = r.provider.id
+    const lines = (r.data as any)?.lines ?? {}
+    for (const l of batch) { const t = lines[l.i] ?? lines[String(l.i)]; if (typeof t === 'string' && t.trim()) out[l.i] = t.trim().slice(0, 600) }
+  }
+  if (!Object.keys(out).length) { res.status(502).json({ error: 'The AI returned no translation. Try again.' }); return }
+  res.json({ lang: b.lang, lines: out, missing: b.lines.length - Object.keys(out).length, provider })
+}))
+
+// Stock B-roll: search Pexels, then fetch the chosen clip once so preview and export share it.
+const stockGuard = (res: Response) => { if (!stockOn()) { res.status(503).json({ error: 'Stock footage is off. Add a free PEXELS_API_KEY to backend/.env to search it.' }); return false } return true }
+api.get('/stock/search', rateLimit('stock search', 60, 15 * 60_000), wrap(async (req, res) => {
+  if (!stockGuard(res)) return
+  const q = z.string().trim().min(2).max(80).parse(req.query.q)
+  try { res.json({ clips: await searchStock(q) }) } catch (e: any) { res.status(e.status ?? 502).json({ error: e.message }) }
+}))
+api.post('/stock/:id', rateLimit('stock download', 30, 15 * 60_000), wrap(async (req, res) => {
+  if (!stockGuard(res)) return
+  try { res.json({ clip: await fetchStock(String(req.params.id)) }) } catch (e: any) { res.status(e.status ?? 502).json({ error: e.message }) }
+}))
+api.get('/stock/:id/file', (req, res) => {
+  const f = stockFile(String(req.params.id))
+  if (!f || !fs.existsSync(f)) { res.status(404).json({ error: 'Not found' }); return }
+  res.setHeader('Cache-Control', 'public, max-age=86400'); res.sendFile(f)
+})
 
 // A spoken instruction from the microphone, to text. Works signed in or in the demo.
 api.post('/voice', rateLimit('voice command', 40, 15 * 60_000), express.raw({ type: () => true, limit: 12 * 1024 ** 2 }), wrap(async (req, res) => {

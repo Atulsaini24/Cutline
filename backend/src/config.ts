@@ -87,6 +87,8 @@ export const config = {
   renderWorkers: Math.max(1, num('RENDER_WORKERS', 3)),
   jobConcurrency: Math.max(1, num('JOB_CONCURRENCY', 2)),
   renderTtlDays: Math.max(1, num('RENDER_TTL_DAYS', 7)),
+  /** free stock footage search for B-roll (https://www.pexels.com/api/); off without a key */
+  pexelsKey: env('PEXELS_API_KEY'),
   corsOrigin: env('CORS_ORIGIN', 'http://localhost:5173').split(',').map(s => s.trim()).filter(Boolean),
   publicUrl: env('PUBLIC_URL'),
   partSize: 8 * 1024 * 1024,

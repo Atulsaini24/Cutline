@@ -83,3 +83,13 @@ test('quick: style and sound requests are understood instantly; anything else go
   for (const hard of ['remove the filler words and add dissolves', 'where do they talk about the mic?', 'make three Shorts', 'add a title', 'cut the boring part'])
     assert.equal(quickPlan(hard, st), null, hard)
 })
+
+test('quick: "cut that" removes the sentence that was just playing', () => {
+  const st = initState(ix.duration)
+  const S = ix.sentences[6]
+  const mid = quickPlan('cut that', st, { ix, playheadSrc: S.s + 1200 })!
+  assert.equal(mid.cuts?.[0].s, S.s, 'a second into a line: that line')
+  const early = quickPlan('Cut that', st, { ix, playheadSrc: S.s + 200 })!
+  assert.equal(early.cuts?.[0].s, ix.sentences[5].s, 'just after a new line starts: the one before')
+  assert.equal(quickPlan('cut that', st), null, 'needs to know where the playhead is')
+})

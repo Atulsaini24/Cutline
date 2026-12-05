@@ -11,5 +11,9 @@ export default defineConfig(({ mode }) => ({
     fs: { allow: ['..'] },
     proxy: { '/api': 'http://localhost:8787', '/ws': { target: 'ws://localhost:8787', ws: true } },
   },
-  build: mode === 'single' ? { outDir: 'dist-single', chunkSizeWarningLimit: 4000 } : { chunkSizeWarningLimit: 1600 },
+  build: mode === 'single' ? { outDir: 'dist-single', chunkSizeWarningLimit: 4000 } : {
+    chunkSizeWarningLimit: 600,
+    // libraries change rarely: keep them in their own cached files, apart from the app code
+    rollupOptions: { output: { manualChunks: { react: ['react', 'react-dom', 'react-router-dom'], motion: ['framer-motion'], ui: ['lucide-react', 'sonner', 'zustand', 'clsx'] } } },
+  },
 }))
