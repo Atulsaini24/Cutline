@@ -17,6 +17,7 @@ import { localWhisperAvailable, transcribeCommand } from '../ai/transcribe'
 import { MEDIA_EXT, rateLimit, userKey } from '../security'
 import { buildIndex } from '../../../shared/analysis'
 import { initState, replay, seqDur, validateOp, type NewOp, type TimelineState } from '../../../shared/timeline'
+import { CAPTION_STYLES, LOOK_IDS, TRANSITION_IDS, lookError, textError, type TextOverlay } from '../../../shared/fx'
 import { buildSampleRaw } from '../../../shared/sample'
 import type { RawIndex } from '../../../shared/types'
 
@@ -93,7 +94,7 @@ api.get('/me', requireUser, wrap((req, res) => res.json({ user: req.user })))
 api.patch('/me', requireUser, wrap(async (req, res) => {
   const b = z.object({ name: z.string().trim().min(1).max(80).optional(), settings: z.object({
     aggressiveness: z.number().min(0).max(100).optional(), keepJokes: z.boolean().optional(), planFirst: z.boolean().optional(),
-    captionStyle: z.enum(['clean', 'bold', 'boxed']).optional(), resolution: z.enum(['720', '1080', '4k', '2160', 'source']).optional(),
+    captionStyle: z.enum(CAPTION_STYLES).optional(), resolution: z.enum(['720', '1080', '4k', '2160', 'source']).optional(),
     cleanAudio: z.boolean().optional(), notify: z.boolean().optional(),
   }).optional() }).parse(req.body)
   if (b.name) await db.prepare('UPDATE users SET name = ? WHERE id = ?').run(b.name, req.user.id)
@@ -262,7 +263,12 @@ api.post('/demo/agent', rateLimit('demo AI', 25, 15 * 60_000), wrap(async (req, 
   if (s && typeof s === 'object' && !validateOp(base, { type: 'setState', author: 'user', label: 'demo', p: { state: s } })) {
     const list = <T,>(x: unknown, n: number) => (Array.isArray(x) ? x.slice(0, n) as T[] : [])
     st = { ...base, v1: list(s.v1, 2000), removed: list(s.removed, 2000), broll: list(s.broll, 100), shorts: list(s.shorts, 50), markers: list(s.markers, 100),
-      cap: { on: s.cap?.on !== false, style: ['clean', 'bold', 'boxed'].includes(s.cap?.style) ? s.cap.style : 'clean', edits: {} } }
+      cap: { on: s.cap?.on !== false, style: (CAPTION_STYLES as readonly string[]).includes(s.cap?.style) ? s.cap.style : 'clean', edits: {}, look: s.cap?.look && !lookError(s.cap.look) ? s.cap.look : {} } }
+    // the creative layer, checked piece by piece so the AI only ever reads valid state
+    const fx = s.fx && typeof s.fx === 'object' ? s.fx : {}
+    st.fx = { trans: {}, transAll: TRANSITION_IDS.includes(fx.transAll) ? fx.transAll : null, look: LOOK_IDS.includes(fx.look) ? fx.look : null }
+    if (fx.trans && typeof fx.trans === 'object') for (const [k, v] of Object.entries(fx.trans).slice(0, 500)) if (Number.isFinite(+k) && (TRANSITION_IDS.includes(v as string) || v === 'none')) st.fx.trans[k] = v as any
+    st.texts = list<TextOverlay>(s.texts, 100).filter(t => t && typeof t.id === 'string' && !textError(t, base.duration))
     if (s.audio && typeof s.audio === 'object' && !validateOp(base, { type: 'setAudio', author: 'user', label: 'demo', p: s.audio })) st.audio = { ...base.audio, ...s.audio }
   }
   const steps: string[] = []; const t0 = Date.now()

@@ -1,8 +1,10 @@
 // Stand-in "footage" drawn on canvas so the prototype runs without real video.
 // Replace with <video> / WebCodecs playback of proxy files once the media pipeline exists.
 
-import { sentAt, wordAt, type Sentence } from './sample'
-import { keptIn, type CaptionStyle, type Range } from './timeline'
+import { INDEX, sentAt, wordAt } from './sample'
+import { srcToTl, type CaptionStyle, type Range } from './timeline'
+import { captionCues, cueAt, resolveLook, type CaptionLook, type Cue } from '../../../shared/fx'
+import { drawCue } from './fxdraw'
 
 export const SCENE_W = 960, SCENE_H = 540
 
@@ -75,40 +77,15 @@ export function drawBroll(c: CanvasRenderingContext2D, W: number, H: number, id:
   }
 }
 
-export function drawCaption(c: CanvasRenderingContext2D, W: number, H: number, src: number, r: Range[], style: CaptionStyle, vertical: boolean, edited?: string) {
-  const s: Sentence = sentAt(src)
-  const ws = s.w.filter(w => keptIn(r, (w.s + w.e) / 2) && w.text !== '(speech)')
-  if (!ws.length || src > s.e + 600 || src < s.s - 200) return
-  const cur = wordAt(src)
-  let scale = (H / 540) * (vertical ? 0.9 : 1)
-  if (style === 'bold') {
-    const ci = Math.max(0, ws.findIndex(w => cur && w.i === cur.i)); const start = Math.floor(ci / 3) * 3; const chunk = ws.slice(start, start + 3)
-    c.font = `800 ${Math.round(40 * scale)}px "Bricolage Grotesque", sans-serif`; c.textAlign = 'center'; c.lineJoin = 'round'
-    const txt = chunk.map(w => w.text.replace(/[,.]$/, '')); let widths = txt.map(t => c.measureText(t + ' ').width); let tot = widths.reduce((a, b) => a + b, 0)
-    if (tot > W * 0.88) { const f = (W * 0.88) / tot; c.font = `800 ${Math.round(40 * scale * f)}px "Bricolage Grotesque", sans-serif`; widths = widths.map(w => w * f); tot *= f; scale *= f }
-    let x = W / 2 - tot / 2; const y = H * (vertical ? 0.72 : 0.86)
-    chunk.forEach((w, i) => {
-      const cx = x + widths[i] / 2; const active = cur && w.i === cur.i
-      c.save(); if (active) { c.translate(cx, y); c.scale(1.08, 1.08); c.translate(-cx, -y) }
-      c.lineWidth = 9 * scale; c.strokeStyle = '#000'; c.strokeText(txt[i], cx, y)
-      c.fillStyle = active ? '#FFD27A' : '#fff'; c.fillText(txt[i], cx, y); c.restore()
-      x += widths[i]
-    })
-    c.textAlign = 'start'
-    return
-  }
-  const text = edited ?? ws.map(w => w.text).join(' ')
-  const fs = Math.round((style === 'boxed' ? 22 : 25) * scale); c.font = `600 ${fs}px Manrope, sans-serif`
-  const maxW = W * 0.8; const lines: string[] = []; let line = ''
-  text.split(' ').forEach(t => { const tryL = line ? line + ' ' + t : t; if (c.measureText(tryL).width > maxW && line) { lines.push(line); line = t } else line = tryL })
-  if (line) lines.push(line)
-  const lh = fs * 1.3; let y = H * 0.9 - (lines.length - 1) * lh
-  lines.forEach(l => {
-    const w = c.measureText(l).width; const x = (W - w) / 2
-    if (style === 'boxed') { c.fillStyle = 'rgba(0,0,0,.72)'; c.beginPath(); c.roundRect(x - 12 * scale, y - fs * 1.05, w + 24 * scale, fs * 1.45, 6 * scale); c.fill(); c.fillStyle = '#fff'; c.fillText(l, x, y) }
-    else { c.shadowColor = 'rgba(0,0,0,.85)'; c.shadowBlur = 8 * scale; c.fillStyle = '#fff'; c.fillText(l, x, y); c.shadowBlur = 0 }
-    y += lh
-  })
+const cueCache = new WeakMap<Range[], { key: string; cues: Cue[] }>()
+/** Captions for a sequence at source time src (used where only source time is known, like the Share page). */
+export function drawCaption(c: CanvasRenderingContext2D, W: number, H: number, src: number, r: Range[], style: CaptionStyle, vertical: boolean, over: Partial<CaptionLook> = {}, edits: Record<number, string> = {}) {
+  const look = resolveLook(style, over, vertical)
+  const key = JSON.stringify([look, edits])
+  let hit = cueCache.get(r)
+  if (!hit || hit.key !== key) { hit = { key, cues: captionCues(INDEX, r, look, edits) }; cueCache.set(r, hit) }
+  const t = srcToTl(r, src); const cue = cueAt(hit.cues, t)
+  if (cue) drawCue(c, W, H, cue, t, look, vertical)
 }
 
 /** Small offscreen render of a moment, used for thumbnails and 3D textures. */

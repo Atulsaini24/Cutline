@@ -8,7 +8,7 @@
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx src/selftest.ts",
-    "test:unit": "tsx --test ../shared/tests/timeline.test.ts ../shared/tests/planner.test.ts ../shared/tests/pacing.test.ts src/tests/ai.test.ts",
+    "test:unit": "tsx --test ../shared/tests/timeline.test.ts ../shared/tests/planner.test.ts ../shared/tests/pacing.test.ts ../shared/tests/fx.test.ts src/tests/ai.test.ts",
     "mock-ai": "tsx src/dev/mock-ai.ts"
   },
   "dependencies": {

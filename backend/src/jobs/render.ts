@@ -9,9 +9,10 @@ import { dirs, ensure } from '../storage'
 import { loudness, probe, run } from '../media/ffmpeg'
 import { register, onFinalFailure, onCancel } from './queue'
 import { buildIndex } from '../../../shared/analysis'
+import { captionCues, lookInfo, resolveLook, seamTransitions, transitionInfo, type CapFont, type CaptionLook, type TextOverlay } from '../../../shared/fx'
 import { keptIn, replay, seqDur, srcToTl, type OpRecord } from '../../../shared/timeline'
 import type { Range } from '../../../shared/types'
-import type { RawIndex } from '../../../shared/types'
+import type { MediaIndex, RawIndex } from '../../../shared/types'
 import { rowToOp } from '../ops'
 
 export interface RenderRow { id: string; project_id: string; user_id: string; target: string; title: string; kind: string; version: number; status: string; progress: number; segments_total: number; segments_done: number; file_path: string | null; size: number | null; duration: number | null; note: string | null; error: string | null; created_at: number; options?: string | null }
@@ -27,36 +28,72 @@ export const update = async (rid: string, f: Record<string, unknown>) => {
 }
 
 const assTime = (ms: number) => { const cs = Math.round(ms / 10); const h = Math.floor(cs / 360000), m = Math.floor(cs / 6000) % 60, s = Math.floor(cs / 100) % 60, c = cs % 100; return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}` }
-const assEsc = (t: string) => t.replace(/[{}]/g, '').replace(/\n/g, ' ')
-/** Returns the ASS header and caption events in output-timeline milliseconds. */
-function buildAss(raw: RawIndex, ranges: Range[], style: string, vertical: boolean, edits: Record<number, string>) {
-  const ix = buildIndex(raw)
-  const W = vertical ? 1080 : 1920, H = vertical ? 1920 : 1080
-  const big = style === 'bold' || vertical
-  const fs_ = big ? (vertical ? 92 : 78) : 52
-  const head = `[Script Info]\nScriptType: v4.00+\nPlayResX: ${W}\nPlayResY: ${H}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n` +
-    `Style: Cap,DejaVu Sans,${fs_},&H00FFFFFF,&H004AD2FF,&H00000000,&H96000000,${big ? -1 : 0},0,0,0,100,100,0,0,${style === 'boxed' ? 3 : 1},${big ? 6 : 3},${big ? 0 : 2},2,80,80,${vertical ? 560 : 70},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`
-  const lines: { a: number; b: number; text: string }[] = []
-  for (const s of ix.sentences) {
-    const kept = s.w.filter(w => keptIn(ranges, (w.s + w.e) / 2) && w.text !== '(speech)'); if (!kept.length) continue
-    if (big) {
-      for (let k = 0; k < kept.length; k += 3) {
-        const chunk = kept.slice(k, k + 3)
-        const a = srcToTl(ranges, chunk[0].s), b = srcToTl(ranges, chunk[chunk.length - 1].e - 1)
-        // karaoke highlight: each word turns amber while it is spoken
-        const text = chunk.map(w => `{\\k${Math.max(1, Math.round((w.e - w.s) / 10))}}${assEsc(w.text.replace(/[,.]$/, ''))}`).join(' ')
-        lines.push({ a, b: Math.max(b, a + 300), text })
-      }
-    } else {
-      const a = srcToTl(ranges, kept[0].s), b = srcToTl(ranges, kept[kept.length - 1].e - 1)
-      lines.push({ a, b: Math.max(b, a + 500), text: assEsc(edits[s.i] ?? kept.map(w => w.text).join(' ')) })
+const assEsc = (t: string) => t.replace(/[{}\\]/g, '').replace(/\n/g, ' ')
+/** #RRGGBB to ASS &HAABBGGRR. */
+const assCol = (hex: string, alpha = 0) => `&H${alpha.toString(16).padStart(2, '0').toUpperCase()}${hex.slice(5, 7)}${hex.slice(3, 5)}${hex.slice(1, 3)}`.toUpperCase()
+const ASS_FONT: Record<CapFont, [string, number]> = { sans: ['DejaVu Sans', -1], display: ['DejaVu Sans', -1], impact: ['DejaVu Sans Condensed', -1], serif: ['DejaVu Serif', 0], mono: ['DejaVu Sans Mono', 0] }
+type AssLine = { a: number; b: number; style: string; text: string; head?: (starts: boolean, ends: boolean) => string }
+/** Captions and text on screen as ASS subtitles, in output-timeline ms. Matches the preview (frontend/src/lib/fxdraw.ts). */
+export function buildAss(ix: MediaIndex | null, ranges: Range[], look: CaptionLook | null, vertical: boolean, edits: Record<number, string>, texts: TextOverlay[]) {
+  const W = vertical ? 1080 : 1920, H = vertical ? 1920 : 1080, u = H / 540
+  const r = (x: number) => Math.round(x)
+  const styles: string[] = []
+  const style = (name: string, font: CapFont, size: number, prim: string, outCol: string, back: string, borderStyle: number, outline: number, shadow: number, align: number, ml: number, mv: number) => {
+    const [fn, bold] = ASS_FONT[font]
+    styles.push(`Style: ${name},${fn},${r(size)},${prim},${prim},${outCol},${back},${bold},0,0,0,100,100,0,0,${borderStyle},${r(outline)},${r(shadow)},${align},${r(ml)},${r(ml)},${r(mv)},1`)
+  }
+  const lines: AssLine[] = []
+  if (look && ix) {
+    const SIZE = { S: 0.8, M: 1, L: 1.28 }
+    const unit = u * (vertical ? 0.62 : 1)
+    const px = (look.chunk ? 40 : look.font === 'serif' ? 30 : 25) * SIZE[look.size] * unit * (vertical ? 1.45 : 1)
+    const outlined = look.font === 'display' || look.font === 'impact'
+    const align = look.pos === 'top' ? 8 : look.pos === 'middle' ? 5 : 2
+    const mv = look.pos === 'top' ? H * 0.13 : look.pos === 'middle' ? 0 : H * (1 - (vertical ? 0.74 : 0.885))
+    style('Cap', look.font, px, assCol(look.color), look.box ? assCol('#000000', 0x3a) : look.anim === 'glow' ? assCol(look.accent) : '&H00000000', '&H80000000',
+      look.box ? 3 : 1, look.box ? px * 0.3 : outlined ? px * 0.1 : look.anim === 'glow' ? 3 : 2, look.box || outlined ? 0 : 2, align, W * 0.08, mv)
+    const acc = assCol(look.accent), col = assCol(look.color)
+    for (const cue of captionCues(ix, ranges, look, edits)) {
+      const ws = cue.words.map(w => assEsc(w.text))
+      if (look.anim === 'none' || look.anim === 'glow') { lines.push({ a: cue.a, b: cue.b, style: 'Cap', text: (look.anim === 'glow' ? '{\\blur5}' : '') + ws.join(' ') }); continue }
+      cue.words.forEach((w, k) => {
+        const a = k ? w.a : cue.a, b = k < cue.words.length - 1 ? cue.words[k + 1].a : cue.b
+        if (b - a < 10) return
+        const text = look.anim === 'highlight' ? ws.map((x, i) => (i === k ? `{\\c${acc}\\fscx108\\fscy108}${x}{\\c${col}\\fscx100\\fscy100}` : x)).join(' ')
+          : look.anim === 'karaoke' ? `{\\c${acc}}${ws.slice(0, k + 1).join(' ')}{\\c${col}}${k < ws.length - 1 ? ' ' + ws.slice(k + 1).join(' ') : ''}`
+            : ws.slice(0, k).join(' ') + (k ? ' ' : '') + `{\\c${acc}\\fscx132\\fscy132\\t(0,140,\\fscx100\\fscy100)}${ws[k]}`
+        lines.push({ a, b, style: 'Cap', text })
+      })
     }
   }
+  if (texts.length) {
+    style('Title', 'display', 46 * u, '&H00FFFFFF', '&H00000000', '&H99000000', 1, 0, 3 * u / 2, 5, W * 0.07, 0)
+    style('Lower', 'display', 24 * u, '&H00FFFFFF', assCol('#080A0C', 0x38), '&H00000000', 3, 9 * u, 0, 1, W * 0.055 + 12 * u, H * 0.21 + 8 * u)
+    style('Callout', 'sans', 19 * u, '&H000E0C0B', '&H00000000', '&H00000000', 3, 10 * u, 0, 8, W * 0.1, H * 0.08 + 6 * u)
+    style('Shape', 'sans', 10, '&H00FFFFFF', '&H00000000', '&H00000000', 1, 0, 0, 7, 0, 0)
+    for (const o of texts) {
+      const a = srcToTl(ranges, o.at); if (a >= seqDur(ranges)) continue
+      const b = Math.min(seqDur(ranges), a + o.dur), accent = o.color ?? '#F7BE4A'
+      const fad = (fi: number, fo: number) => (s: boolean, e: boolean) => `\\fad(${s ? fi : 0},${e ? fo : 0})`
+      if (o.kind === 'title') {
+        lines.push({ a, b, style: 'Shape', text: `{\\an7\\pos(0,${r(H * 0.3)})\\p1\\1c&H000000&\\1a&HA0&\\bord0\\shad0}m 0 0 l ${W} 0 ${W} ${r(H * 0.4)} 0 ${r(H * 0.4)}{\\p0}`, head: (s, e) => `{${fad(350, 300)(s, e)}}` })
+        lines.push({ a, b, style: 'Title', text: assEsc(o.text) + (o.sub ? `\\N{\\fs${r(17 * u)}\\b0\\c&HDDDDDD&}${assEsc(o.sub)}` : ''), head: (s, e) => `{${fad(350, 300)(s, e)}${s ? '\\fscx92\\fscy92\\t(0,350,\\fscx100\\fscy100)' : ''}}` })
+      } else if (o.kind === 'lower') {
+        const x0 = r(W * 0.055), y0 = r(H * 0.79), bh = r((o.sub ? 62 : 42) * u)
+        lines.push({ a, b, style: 'Shape', text: `{\\an7\\pos(${x0},${y0 - bh})\\p1\\1c${assCol(accent)}\\bord0\\shad0}m 0 0 l ${r(4 * u)} 0 ${r(4 * u)} ${bh} 0 ${bh}{\\p0}`, head: (s, e) => `{${fad(300, 300)(s, e)}}` })
+        lines.push({ a, b, style: 'Lower', text: assEsc(o.text) + (o.sub ? `\\N{\\fs${r(14 * u)}\\c&HBFBFBF&\\b0}${assEsc(o.sub)}` : ''), head: (s, e) => `{${fad(300, 300)(s, e)}}` })
+      } else {
+        lines.push({ a, b, style: 'Callout', text: `{\\3c${assCol(accent)}}` + assEsc(o.text), head: (s, e) => `{${fad(200, 250)(s, e)}${s ? '\\fscx118\\fscy118\\t(0,260,\\fscx100\\fscy100)' : ''}}` })
+      }
+    }
+  }
+  const head = `[Script Info]\nScriptType: v4.00+\nPlayResX: ${W}\nPlayResY: ${H}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n` +
+    styles.join('\n') + `\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`
   return { head, lines }
 }
-/** The caption events that fall inside one segment, shifted so the segment starts at zero. */
+/** The events that fall inside one segment, shifted so the segment starts at zero. Animations only play where an event really starts or ends. */
 const segmentAss = (ass: ReturnType<typeof buildAss>, from: number, to: number) => ass.head + ass.lines.filter(l => l.b > from && l.a < to)
-  .map(l => `Dialogue: 0,${assTime(Math.max(0, l.a - from))},${assTime(Math.min(to, l.b) - from)},Cap,,0,0,0,,${l.text}`).join('\n') + '\n'
+  .map(l => `Dialogue: ${l.style === 'Shape' ? 0 : 1},${assTime(Math.max(0, l.a - from))},${assTime(Math.min(to, l.b) - from)},${l.style},,0,0,0,,${l.head ? l.head(l.a >= from, l.b <= to) : ''}${l.text}`).join('\n') + '\n'
 
 async function pool<T>(items: T[], n: number, signal: AbortSignal, fn: (x: T, i: number) => Promise<void>) {
   let next = 0
@@ -88,8 +125,8 @@ register('render', async ({ payload, progress, signal }) => {
   const ranges = r.target === 'main' ? state.v1 : state.shorts.find(s => s.id === r.target)?.ranges
   if (!ranges?.length) throw new Error('Nothing to render: the sequence is empty.')
   // split long ranges so the work spreads across workers
-  const segs: Range[] = []
-  for (const iv of ranges) for (let a = iv.s; a < iv.e; a += 15000) segs.push({ s: a, e: Math.min(iv.e, a + 15000) })
+  const segs: (Range & { k: number; first: boolean })[] = []
+  ranges.forEach((iv, k) => { for (let a = iv.s; a < iv.e; a += 15000) segs.push({ s: a, e: Math.min(iv.e, a + 15000), k, first: a === iv.s }) })
   const dir = ensure(path.join(dirs.renders(p.id), r.id))
   await update(r.id, { status: 'rendering', segments_total: segs.length, segments_done: 0, progress: 0, error: null })
 
@@ -107,7 +144,15 @@ register('render', async ({ payload, progress, signal }) => {
   const music = hasAudio && mix.music ? musicFile(mix.music) : null
   let gain = 0
   if (studio) { const lufs = asset.loudness ?? await loudness(asset.audio && fs.existsSync(asset.audio) ? asset.audio : src, signal).catch(() => null); gain = gainFor(lufs) }
-  const ass = (state.cap.on || vertical) && raw && raw.source !== 'segments' ? buildAss(raw, ranges, vertical ? 'bold' : state.cap.style, vertical, state.cap.edits) : null
+  const ix = raw && raw.source !== 'segments' ? buildIndex(raw) : null
+  const capLook = (state.cap.on || vertical) && ix ? resolveLook(state.cap.style, state.cap.look, vertical) : null
+  const texts = vertical ? [] : state.texts ?? []
+  const ass = capLook || texts.length ? buildAss(ix, ranges, capLook, vertical, state.cap.edits, texts) : null
+  // colour look and transitions
+  const grade = lookInfo(state.fx?.look)
+  const lookChain = grade ? ',' + grade.ff + ('bars' in grade && grade.bars && !vertical ? ',drawbox=x=0:y=0:w=iw:h=ih*0.1:color=black:t=fill,drawbox=x=0:y=ih*0.9:w=iw:h=ih*0.1:color=black:t=fill' : '') : ''
+  const seams = new Map(seamTransitions(ranges, state.fx).map(sm => [sm.k, sm]))
+  let transOn = hasVideo
   let burn = !!ass; let note: string | null = null
   const offsets: number[] = []; { let acc = 0; for (const sg of segs) { offsets.push(acc); acc += sg.e - sg.s } }
   let done = 0
@@ -122,8 +167,17 @@ register('render', async ({ payload, progress, signal }) => {
     for (let attempt = 1; ; attempt++) {
       const sub = burn ? `,subtitles=${subs}` : ''
       let args: string[]
-      if (hasVideo) {
-        args = ['-y', '-ss', (sg.s / 1000).toFixed(3), '-i', src, '-t', d.toFixed(3), '-vf', vchain + sub, ...(hasAudio ? ['-af', achain] : []), '-r', '30']
+      const seam = transOn && sg.first ? seams.get(sg.k) : undefined
+      if (hasVideo && seam) {
+        // the last frame of the shot before, held and blended into this one; the length does not change
+        const D = Math.min(seam.ms, (sg.e - sg.s) - 100) / 1000, prevEnd = ranges[sg.k - 1].e / 1000
+        const prep = `${vchain}${lookChain},fps=30,format=yuv420p,settb=1/30`
+        args = ['-y', '-ss', (sg.s / 1000).toFixed(3), '-t', d.toFixed(3), '-i', src, '-ss', Math.max(0, prevEnd - 0.2).toFixed(3), '-t', '0.2', '-i', src, '-filter_complex',
+          `[1:v]${prep},reverse,trim=end_frame=1,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${(D + 0.1).toFixed(3)}[a];[0:v]${prep},setpts=PTS-STARTPTS[b];` +
+          `[a][b]xfade=transition=${transitionInfo(seam.kind)!.xfade}:duration=${D.toFixed(3)}:offset=0${sub}[v]` + (hasAudio ? `;[0:a]${achain}[au]` : ''),
+          '-map', '[v]', ...(hasAudio ? ['-map', '[au]'] : []), '-r', '30', '-t', d.toFixed(3)]
+      } else if (hasVideo) {
+        args = ['-y', '-ss', (sg.s / 1000).toFixed(3), '-i', src, '-t', d.toFixed(3), '-vf', vchain + lookChain + sub, ...(hasAudio ? ['-af', achain] : []), '-r', '30']
       } else {
         args = ['-y', '-ss', (sg.s / 1000).toFixed(3), '-i', src, '-t', d.toFixed(3), '-filter_complex',
           `[0:a]asplit[a1][a2];[a1]showwaves=s=${waveSize}:mode=cline:rate=30:colors=0xF7BE4A,format=yuv420p${sub}[v];[a2]${achain}[a]`, '-map', '[v]', '-map', '[a]']
@@ -133,6 +187,8 @@ register('render', async ({ payload, progress, signal }) => {
         if (signal.aborted) throw e
         // if caption burn-in is what failed (missing fonts), carry on without it
         if (burn && /subtitles|libass|Fontconfig|font/i.test((e as Error).message)) { burn = false; note = 'Captions could not be burned in on this machine (no fonts found); the video has no captions.'; continue }
+        // an ffmpeg without a transition effect still renders, with plain cuts
+        if (seam && /xfade|No such filter|Option not found/i.test((e as Error).message)) { transOn = false; note = 'Transitions are not supported by this ffmpeg build; plain cuts were used.'; continue }
         if (attempt >= 3) throw new Error(`Segment ${i + 1} failed 3 times: ${(e as Error).message}`)
       }
     }
@@ -161,6 +217,8 @@ register('render', async ({ payload, progress, signal }) => {
   const info = await probe(final)
   if (studio) note = [note, `Studio sound: cleaned and levelled (${gain >= 0 ? '+' : ''}${gain.toFixed(1)} dB).`].filter(Boolean).join(' ')
   if (music) note = [note, 'Music bed mixed under the voice.'].filter(Boolean).join(' ')
+  if (transOn && seams.size) note = [note, `${seams.size} transition${seams.size > 1 ? 's' : ''} rendered.`].filter(Boolean).join(' ')
+  if (grade) note = [note, `${grade.label} colour look applied.`].filter(Boolean).join(' ')
   await update(r.id, { status: 'ready', progress: 1, file_path: final, size: fs.statSync(final).size, duration: info.duration, note })
   return { file: final, expected: seqDur(ranges), duration: info.duration }
 })

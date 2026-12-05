@@ -8,11 +8,12 @@ import { BROLL_CLIP, DEMO_MAIN, poster } from './Preview'
 import { gapBefore, keptIn, seqDur, srcToTl, tlToSrc, type NewOp } from '../../lib/timeline'
 import { fmt, fmtShort, secs } from '../../lib/format'
 import { IconButton, Kbd } from '../ui'
+import { TRANSITIONS, seamTransitions, transitionInfo } from '../../../../shared/fx'
 import { pacing } from '../../../../shared/pacing'
 import { PaceBand, PaceButton } from './Pace'
 
 const spring = { type: 'spring', stiffness: 420, damping: 40, mass: 0.8 } as const
-const TRACKS = [{ id: 'v2', label: 'B-roll', h: 30, icon: Layers }, { id: 'v1', label: 'Video', h: 56, icon: Film }, { id: 'a1', label: 'Audio', h: 40, icon: AudioLines }, { id: 'c1', label: 'Captions', h: 28, icon: CapIcon }]
+const TRACKS = [{ id: 'v2', label: 'Overlays', h: 30, icon: Layers }, { id: 'v1', label: 'Video', h: 56, icon: Film }, { id: 'a1', label: 'Audio', h: 40, icon: AudioLines }, { id: 'c1', label: 'Captions', h: 28, icon: CapIcon }]
 const RULER = 26
 
 const Wave = memo(function Wave({ s, e, w }: { s: number; e: number; w: number }) {
@@ -58,6 +59,7 @@ export default function Timeline() {
   const { setPlaying, setT, setSkim } = usePlayback.getState()
   const [keys, setKeys] = useState(false)
   const pace = useMemo(() => pacing(INDEX, ranges), [ranges])
+  const fxSeams = useMemo(() => seamTransitions(ranges, tl.fx), [ranges, tl.fx])
   const isShort = seq !== 'main'
   const scroller = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(800)
@@ -289,6 +291,14 @@ export default function Timeline() {
                       <span className="truncate">{asset?.name ?? 'B-roll'}</span></motion.div>
                   )
                 })}
+                {!isShort && (tl.texts ?? []).map(o => {
+                  const a = srcToTl(ranges, o.at)
+                  return (
+                    <motion.div key={o.id} initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} title={`${o.kind === 'lower' ? 'Lower third' : o.kind === 'title' ? 'Title' : 'Callout'}: ${o.text}`}
+                      className="absolute top-1 bottom-1 rounded px-1.5 text-[10.5px] font-semibold flex items-center gap-1 overflow-hidden whitespace-nowrap pointer-events-none bg-lilac-400/15 ring-1 ring-inset ring-lilac-400/60 text-lilac-400"
+                      style={{ left: a * k, width: Math.max(o.dur * k, 6) }}><span className="shrink-0">T</span><span className="truncate text-fog-100">{o.text}</span></motion.div>
+                  )
+                })}
               </AnimatePresence>
             </div>
 
@@ -322,6 +332,10 @@ export default function Timeline() {
                   className={clsx('absolute -top-0.5 -bottom-0.5 z-10 rounded-full', c.leftBy.author === 'agent' ? 'bg-accent-400' : 'bg-sky-400', hlRun && c.leftBy.runId === hlRun ? 'w-[5px] -ml-[2.5px] shadow-glow' : 'w-[4px] -ml-[2px]')}
                   style={{ left: c.left * k }} />
               ) : null)}
+              {fxSeams.map(sm => (
+                <motion.span key={'fx' + sm.at} initial={{ scale: 0 }} animate={{ scale: 1 }} title={`${transitionInfo(sm.kind)!.label} transition`}
+                  className="absolute top-[-5px] z-20 -ml-[6px] w-3 h-3 rotate-45 rounded-[2px] bg-fog-100 ring-2 ring-ink-900 pointer-events-none" style={{ left: sm.at * k }} />
+              ))}
               <AnimatePresence>
                 {pend.map((x, i) => { const a = srcToTl(ranges, x.s), b = srcToTl(ranges, x.e); if (b <= a) return null
                   return <motion.div key={'p' + x.s} initial={{ opacity: 0, scaleY: 0 }} animate={{ opacity: 1, scaleY: 1 }} exit={{ opacity: 0 }} transition={{ delay: Math.min(i * 0.03, .6) }} className="absolute top-0 bottom-0 z-10 hatch rounded border border-accent-400 pointer-events-none" style={{ left: a * k, width: Math.max((b - a) * k, 3) }} /> })}
@@ -371,6 +385,16 @@ export default function Timeline() {
               <div className="mt-3 flex gap-2">
                 <button onClick={() => restoreGap(seamPop.idx)} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-accent-500 hover:bg-accent-300 text-ink-950 text-[13px] font-medium"><RotateCcw size={14} />Restore</button>
                 <button onClick={() => { setT(Math.max(0, clips[seamPop.idx].left - 2000)); setPlaying(true); setSeamPop(null) }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-ink-700 hover:bg-ink-600 text-[13px] font-medium"><Wind size={14} />Play across the cut</button>
+              </div>
+              <div className="mt-3 pt-3 border-t border-ink-700">
+                <div className="text-[11.5px] text-fog-500 mb-1.5">Transition at this cut</div>
+                <div className="flex flex-wrap gap-1">
+                  {[null, ...TRANSITIONS.map(t => t.id)].map(kind => {
+                    const at = tl.v1[seamPop.idx]?.s; const cur = fxSeams.find(sm => sm.k === seamPop.idx)?.kind ?? null
+                    return <button key={kind ?? 'none'} aria-pressed={cur === kind} onClick={() => { if (at != null && cur !== kind) commit([{ type: 'setTransition', author: 'user', label: `Transition at ${fmt(clips[seamPop.idx].left)}: ${kind ? transitionInfo(kind)!.label : 'plain cut'}`, p: { at, kind } }]) }}
+                      className={clsx('h-6 px-2 rounded text-[11.5px] border', cur === kind ? 'bg-fog-100 text-ink-950 border-fog-100' : 'border-ink-600 text-fog-300 hover:text-fog-100')}>{kind ? transitionInfo(kind)!.label : 'None'}</button>
+                  })}
+                </div>
               </div>
             </motion.div>
           )}

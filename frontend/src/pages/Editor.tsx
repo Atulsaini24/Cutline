@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import clsx from 'clsx'
-import { AlignLeft, Captions, Check, ChevronRight, Clapperboard, CloudOff, History, Keyboard, Loader2, PenLine, Redo2, Search, Share2, Undo2, Upload } from 'lucide-react'
+import { AlignLeft, Captions, Check, ChevronRight, Clapperboard, CloudOff, History, Keyboard, Loader2, PenLine, Redo2, Search, Share2, Sparkles, Undo2, Upload } from 'lucide-react'
 import { useSession } from '../lib/session'
 import { fillerOps, useEditor, usePlayback } from '../store/editor'
 import { seqDur, srcToTl } from '../lib/timeline'
@@ -13,10 +13,11 @@ import Preview from '../components/editor/Preview'
 import Timeline from '../components/editor/Timeline'
 import Transcript, { cutSelectedWords } from '../components/editor/Transcript'
 import AgentPanel from '../components/editor/AgentPanel'
-import { CaptionsPanel, HistoryPanel, MediaPanel } from '../components/editor/SidePanels'
+import { HistoryPanel, MediaPanel } from '../components/editor/SidePanels'
+import { CaptionsPanel, EffectsPanel } from '../components/editor/Studio'
 import { CommandPalette, ExportDialog, type Cmd } from '../components/editor/Overlays'
 
-type LeftTab = 'tx' | 'caps' | 'media' | 'hist'
+type LeftTab = 'tx' | 'caps' | 'fx' | 'media' | 'hist'
 type AnyTab = LeftTab | 'agent'
 
 function useWide() {
@@ -111,6 +112,7 @@ export default function Editor() {
     { id: 'export', group: 'File', label: 'Export', run: () => setExportOpen(true) },
     { id: 'hist', group: 'View', label: 'Show history', run: () => { setLeft('hist'); setMobileTab('hist') } },
     { id: 'caps', group: 'View', label: 'Edit captions', run: () => { setLeft('caps'); setMobileTab('caps') } },
+    { id: 'fx', group: 'View', label: 'Transitions, colour looks and titles', run: () => { setLeft('fx'); setMobileTab('fx') } },
     { id: 'main', group: 'View', label: 'Go to main edit', run: () => { setSeq('main'); usePlayback.getState().setT(0) } },
     ...tl.shorts.map((s, i) => ({ id: s.id, group: 'View', label: `Watch Short ${i + 1}: ${s.title}`, run: () => { setSeq(s.id); usePlayback.getState().setT(0); usePlayback.getState().setPlaying(true) } })),
     { id: 'projects', group: 'Go', label: 'Back to projects', run: () => nav('/projects') },
@@ -119,10 +121,13 @@ export default function Editor() {
     { id: 'loop', group: 'Playback', label: 'Toggle loop', run: () => usePlayback.getState().setLoop(!usePlayback.getState().loop) },
   ], [tl.shorts, undo, redo, send])
 
-  const leftContent: Record<LeftTab, JSX.Element> = { tx: <Transcript />, caps: <CaptionsPanel />, media: <MediaPanel />, hist: <HistoryPanel /> }
+  // other panels (the AI guide) can open a side panel
+  useEffect(() => { const f = (e: Event) => { const id = (e as CustomEvent).detail as LeftTab; setLeft(id); setMobileTab(id) }; addEventListener('cutline:panel', f); return () => removeEventListener('cutline:panel', f) }, [])
+  const leftContent: Record<LeftTab, JSX.Element> = { tx: <Transcript />, caps: <CaptionsPanel />, fx: <EffectsPanel />, media: <MediaPanel />, hist: <HistoryPanel /> }
   const RAIL: { id: LeftTab; label: string; icon: JSX.Element; badge?: number }[] = [
     { id: 'tx', label: 'Transcript', icon: <AlignLeft size={18} /> },
     { id: 'caps', label: 'Captions', icon: <Captions size={18} /> },
+    { id: 'fx', label: 'Effects', icon: <Sparkles size={18} /> },
     { id: 'media', label: 'Media', icon: <Clapperboard size={18} /> },
     { id: 'hist', label: 'History', icon: <History size={18} />, badge: log.length },
   ]

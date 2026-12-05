@@ -33,7 +33,7 @@ export const useSession = create<Session>((set, get) => ({
 export const isOnline = () => useSession.getState().mode === 'online'
 
 /** Human labels for provider ids, shared by the editor, upload and settings screens. */
-export const AGENT_LABEL: Record<string, string> = { gemini: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter', ollama: 'Ollama', custom: 'AI', rules: 'Built-in', demo: 'Demo', none: 'Built-in' }
+export const AGENT_LABEL: Record<string, string> = { gemini: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter', ollama: 'Ollama', custom: 'AI', rules: 'Built-in', demo: 'Demo', none: 'Built-in', instant: 'Instant' }
 export function transcribeLabel(id?: string | null) {
   return id === 'groq' ? 'Whisper on Groq, word-level' : id === 'local' ? 'Whisper on this server, word-level' : id === 'custom' ? 'Whisper, word-level' : 'speech segments only (connect free transcription in Settings for words)'
 }

@@ -2,6 +2,7 @@
 // and as the deterministic engine behind the LLM agent's "remove fillers / pauses / retakes" switches.
 import type { MediaIndex, Range } from './types'
 import { keptPieces, seqDur, type CaptionStyle, type Short, type TimelineState } from './timeline'
+import type { CaptionLook, LookId, TextKind, TransitionKind } from './fx'
 
 export type Task = 'open' | 'clean' | 'shorts' | 'pauses' | 'fillers' | 'retakes'
 export interface PlanItem { group: string; s: number; e: number; reason: string; on?: boolean }
@@ -12,6 +13,14 @@ export interface PlanExtras {
   broll?: { asset: string; at: number; dur: number; reason: string }[]
   chapters?: { at: number; label: string }[]
   audio?: { studio?: boolean; music?: string | null; musicVol?: number }
+  /** a transition on every cut (null: plain cuts) */
+  transitions?: { kind: TransitionKind | null }
+  /** a colour look for the whole video (null: as shot) */
+  look?: { look: LookId | null }
+  /** changes to the caption look on top of the style */
+  captionLook?: Partial<CaptionLook>
+  /** titles, lower thirds and callouts; at is source ms */
+  texts?: { kind: TextKind; text: string; sub?: string; at: number; dur: number; color?: string }[]
 }
 /** Everything needed to publish: title ideas, a description, chapters and hashtags. */
 export interface PublishKit { titles: string[]; description: string; chapters: { at: number; label: string }[]; hashtags: string[] }
@@ -25,7 +34,7 @@ export interface Plan {
   publish?: PublishKit
 }
 /** True when applying the plan would change the timeline. */
-export const planHasEdits = (p: Plan) => !!(p.total || p.shorts.length || p.extras?.captions || p.extras?.broll?.length || p.extras?.chapters?.length || p.extras?.audio)
+export const planHasEdits = (p: Plan) => !!(p.total || p.shorts.length || p.extras?.captions || p.extras?.broll?.length || p.extras?.chapters?.length || p.extras?.audio || p.extras?.transitions || p.extras?.look || p.extras?.captionLook || p.extras?.texts?.length)
 /** Creator preferences from Settings. */
 export interface Prefs { aggressiveness?: number; keepJokes?: boolean }
 /** What a plain-English instruction asks for, as far as rules can tell. */

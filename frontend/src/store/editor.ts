@@ -6,6 +6,9 @@ import { loadIndex, SAMPLE_RAW, snippet, WORDS } from '../lib/sample'
 import { clone, fmt } from '../lib/format'
 import { ApiError, clientId, onEvent, req, subscribe } from '../lib/api'
 import { useSession } from '../lib/session'
+import { quickPlan } from '../../../shared/quick'
+import { lookInfo, transitionInfo } from '../../../shared/fx'
+import { INDEX } from '../lib/sample'
 
 export interface ChatMsg {
   id: string; role: 'user' | 'agent'; kind?: 'text' | 'working' | 'plan' | 'run' | 'discarded' | 'answer'
@@ -221,6 +224,16 @@ export const useEditor = create<EditorStore>((set, get) => {
         } else if (plan.answer || plan.moments?.length || plan.publish) updateMsg(id, { kind: 'answer', plan, provider })
         else updateMsg(id, { kind: 'text', text: plan.summary.includes(RULES_HELP.slice(0, 40)) ? plan.summary : [plan.note, 'Nothing left to change for that request: those parts of the timeline are already clean.'].filter(Boolean).join(' ') })
       }
+      // style and sound requests ("dissolves at the cuts", "make it cinematic", "pop captions in yellow") are
+      // understood right here in a millisecond and applied at once: no network, no waiting, one undo
+      const quick = quickPlan(text, s.tl, { ix: INDEX, playheadSrc: tlToSrc(s.ranges(), usePlayback.getState().t) })
+      if (quick) {
+        const list = quick.said.length > 1 ? `${quick.said.slice(0, -1).join(', ')} and ${quick.said[quick.said.length - 1]}` : quick.said[0]
+        const plan: Plan = { summary: `Done: ${list}.`, groups: [], shorts: [], items: [], total: 0, ms: 0, adjusted: 0, source: 'rules', extras: quick.extras }
+        set({ busy: false }); updateMsg(id, { kind: 'plan', plan, preview: true, provider: 'instant' })
+        setTimeout(() => get().applyPlan(id), 0)
+        return
+      }
       const fail = (e: unknown) => { set({ busy: false }); updateMsg(id, { kind: 'text', text: `I couldn’t plan that: ${(e as Error).message}` }) }
       const addStep = (step: string) => { const m = get().chat.find(x => x.id === id); if (m && m.kind === 'working' && !(m.steps ?? []).includes(step)) updateMsg(id, { steps: [...(m.steps ?? []), step] }) }
       if (s.projectId) {
@@ -265,6 +278,10 @@ export const useEditor = create<EditorStore>((set, get) => {
       if (x.captions?.style) ops.push({ type: 'captionStyle', author: 'agent', runId, label: `Caption style: ${x.captions.style}`, p: { style: x.captions.style } })
       x.broll?.forEach((b, i) => ops.push({ type: 'addBroll', author: 'agent', runId, label: `B-roll: ${b.reason}`, p: { id: `b${runN}x${i}${uid()}`, asset: b.asset, anchor: b.at, dur: b.dur } }))
       if (x.audio) ops.push({ type: 'setAudio', author: 'agent', runId, label: [x.audio.studio !== undefined && (x.audio.studio ? 'Studio sound on' : 'Studio sound off'), x.audio.music !== undefined && (x.audio.music ? `Music: ${x.audio.music}` : 'Music removed'), x.audio.musicVol !== undefined && `Music level ${Math.round(x.audio.musicVol * 100)}%`].filter(Boolean).join(', '), p: x.audio })
+      if (x.captionLook && Object.keys(x.captionLook).length) ops.push({ type: 'captionLook', author: 'agent', runId, label: `Caption look: ${Object.keys(x.captionLook).join(', ')}`, p: x.captionLook })
+      if (x.transitions) ops.push({ type: 'setTransitionAll', author: 'agent', runId, label: x.transitions.kind ? `Transitions: ${transitionInfo(x.transitions.kind)?.label} on every cut` : 'Transitions removed', p: { kind: x.transitions.kind } })
+      if (x.look) ops.push({ type: 'setLook', author: 'agent', runId, label: `Colour look: ${lookInfo(x.look.look)?.label ?? 'original'}`, p: { look: x.look.look } })
+      x.texts?.forEach((t, i) => ops.push({ type: 'addText', author: 'agent', runId, label: `${t.kind === 'lower' ? 'Lower third' : t.kind === 'title' ? 'Title' : 'Callout'} “${t.text}”`, p: { id: `tx${runN}x${i}${uid()}`, ...t } }))
       x.chapters?.forEach((c, i) => ops.push({ type: 'addMarker', author: 'agent', runId, label: `Chapter “${c.label}”`, p: { id: `ch${runN}x${i}${uid()}`, at: c.at, label: c.label } }))
       if (!ops.length) { toast('Nothing selected to apply'); return }
       set({ runN, chat: s.chat.map(x => x.id === msgId ? { ...x, kind: 'run', runId, runN } : x) })

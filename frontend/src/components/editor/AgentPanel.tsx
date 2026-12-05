@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowUp, Bookmark, Captions, Check, Copy, Eye, EyeOff, Film, Hash, MapPin, Mic, Music, PenLine, Play, Send, ShieldCheck, Sparkle, Undo2, Volume2, VolumeX } from 'lucide-react'
+import { ArrowUp, Lightbulb, X, Blend, Bookmark, Captions, Palette, Type, Check, Copy, Eye, EyeOff, Film, Hash, MapPin, Mic, Music, PenLine, Play, Send, ShieldCheck, Sparkle, Undo2, Volume2, VolumeX } from 'lucide-react'
 import { toast } from 'sonner'
 import clsx from 'clsx'
 import { runStatus, useEditor, usePlayback, type ChatMsg } from '../../store/editor'
 import { srcToTl } from '../../lib/timeline'
 import { BROLL, snippet } from '../../lib/sample'
 import { MUSIC_LIBRARY } from '../../../../shared/sample'
-import { SUGGESTIONS, type Plan, type PublishKit } from '../../lib/agent'
+import { lookInfo, transitionInfo } from '../../../../shared/fx'
+import { type Plan, type PublishKit } from '../../lib/agent'
 import { MicButton, speak, useVoice, VoiceOverlay } from './Voice'
+import { AiGuide } from './AiGuide'
 import { INDEX, STATS } from '../../lib/sample'
 import { ChevronRight } from 'lucide-react'
 import { fmt, fmtShort, secs } from '../../lib/format'
@@ -97,6 +99,10 @@ function Extras({ p }: { p: Plan }) {
   if (x.audio?.music !== undefined) rows.push({ icon: <Music size={13} />, text: x.audio.music ? `Music: ${MUSIC_LIBRARY.find(m => m.id === x.audio!.music)?.name ?? x.audio.music}, dips under speech` : 'Remove the music' })
   if (x.audio?.musicVol !== undefined) rows.push({ icon: <Music size={13} />, text: `Music level ${Math.round(x.audio.musicVol * 100)}%` })
   x.broll?.forEach(b => rows.push({ icon: <Film size={13} />, text: `${BROLL.find(a => a.id === b.asset)?.name ?? b.asset}: ${b.reason}`, at: b.at }))
+  if (x.transitions) rows.push({ icon: <Blend size={13} />, text: x.transitions.kind ? `${transitionInfo(x.transitions.kind)?.label} on every cut` : 'Plain cuts, no transitions' })
+  if (x.look) rows.push({ icon: <Palette size={13} />, text: x.look.look ? `${lookInfo(x.look.look)?.label} colour look: ${lookInfo(x.look.look)?.hint.toLowerCase()}` : 'Original colours' })
+  if (x.captionLook) rows.push({ icon: <Captions size={13} />, text: `Caption look: ${Object.entries(x.captionLook).map(([k, v]) => CAP_KEY[k]?.(v) ?? k).join(', ')}` })
+  x.texts?.forEach(t => rows.push({ icon: <Type size={13} />, text: `${t.kind === 'lower' ? 'Lower third' : t.kind === 'title' ? 'Title' : 'Callout'}: “${t.text}”${t.sub ? ` · ${t.sub}` : ''}`, at: t.at }))
   x.chapters?.forEach(c => rows.push({ icon: <Bookmark size={13} />, text: `Chapter: ${c.label}`, at: c.at }))
   return (
     <div className="mt-2 grid gap-0.5">
@@ -110,6 +116,11 @@ function Extras({ p }: { p: Plan }) {
   )
 }
 const extraCount = (p: Plan) => (p.extras?.captions ? (p.extras.captions.on !== undefined ? 1 : 0) + (p.extras.captions.style ? 1 : 0) : 0) + (p.extras?.broll?.length ?? 0) + (p.extras?.chapters?.length ?? 0) + (p.extras?.audio ? 1 : 0)
+  + (p.extras?.transitions ? 1 : 0) + (p.extras?.look ? 1 : 0) + (p.extras?.captionLook ? 1 : 0) + (p.extras?.texts?.length ?? 0)
+const CAP_KEY: Record<string, (v: unknown) => string> = {
+  color: v => `colour ${v}`, accent: v => `highlight ${v}`, pos: v => `at the ${v}`, size: v => (v === 'L' ? 'bigger' : v === 'S' ? 'smaller' : 'medium size'),
+  upper: v => (v ? 'capitals' : 'normal case'), box: v => (v ? 'background box' : 'no box'), chunk: v => (v ? `${v} word${v === 1 ? '' : 's'} at a time` : 'full lines'), anim: v => `${v} animation`, font: v => `${v} font`,
+}
 
 function PlanCard({ m }: { m: ChatMsg }) {
   const { log, cursor, reverted, applyPlan, discardPlan, togglePreview, revertRun, hlRun, setHlRun, setSeq, togglePlanItem, tl } = useEditor()
@@ -205,13 +216,13 @@ function AiChip() {
   return <a href="#/settings" title={tip} className="inline-flex items-center gap-1.5 h-6 px-2 rounded-full border border-ink-700 bg-ink-850 text-[11px] text-fog-400 hover:text-fog-100 hover:border-ink-600 transition-colors"><span className={clsx('w-1.5 h-1.5 rounded-full', real ? 'bg-jade-400' : 'bg-fog-500')} />{label}</a>
 }
 
-const AI_SUGGESTIONS = ['What would you cut?', 'Remove the ums and false starts', 'Make three Shorts', 'Clean up the audio and add chill music', 'Add B-roll and bold captions', 'Get it ready for YouTube']
 const READ_KEY = 'cutline-read-aloud'
 
 export default function AgentPanel() {
   const { chat, busy, send } = useEditor()
   const smart = useSession(s => s.serverUp && !!s.ai?.agent.configured)
   const [text, setText] = useState('')
+  const [guide, setGuide] = useState(false)
   const [readAloud, setReadAloud] = useState(() => localStorage.getItem(READ_KEY) !== 'off')
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight, behavior: 'smooth' }) }, [chat])
@@ -240,9 +251,20 @@ export default function AgentPanel() {
         <span className="ml-auto flex items-center gap-1.5">
           {voice.supported && <button onClick={() => { const v = !readAloud; setReadAloud(v); localStorage.setItem(READ_KEY, v ? 'on' : 'off'); if (!v) speechSynthesis?.cancel() }} aria-pressed={readAloud}
             title={readAloud ? 'Replies to spoken requests are read aloud' : 'Replies are not read aloud'} className="w-6 h-6 grid place-items-center rounded-md text-fog-500 hover:text-fog-100">{readAloud ? <Volume2 size={13} /> : <VolumeX size={13} />}</button>}
+          {chat.length > 0 && <button onClick={() => setGuide(!guide)} aria-pressed={guide} title="What can I ask? Ideas for this video" className={clsx('h-6 px-2 rounded-full inline-flex items-center gap-1 text-[11px] border transition-colors', guide ? 'bg-accent-400 text-ink-950 border-accent-400' : 'border-ink-700 text-fog-300 hover:text-fog-100 hover:border-ink-600')}><Lightbulb size={12} />Ideas</button>}
           <AiChip />
         </span>
       </div>
+      <div className="relative flex-1 min-h-0 flex flex-col">
+      <AnimatePresence>
+        {guide && chat.length > 0 && (
+          <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: .18 }}
+            className="absolute inset-0 z-20 overflow-y-auto bg-ink-900 px-4 py-4">
+            <div className="flex items-center mb-3"><span className="text-[14px] font-semibold text-fog-100">What can I do for this video?</span><button onClick={() => setGuide(false)} aria-label="Close ideas" className="ml-auto w-7 h-7 grid place-items-center rounded-md text-fog-400 hover:text-fog-100 hover:bg-ink-750"><X size={15} /></button></div>
+            <AiGuide full busy={busy} onPick={t => { setGuide(false); submit(t) }} />
+          </motion.div>
+        )}
+      </AnimatePresence>
       <div ref={list} className="flex-1 min-h-0 overflow-y-auto px-4 py-4 grid content-start gap-4">
         <div className="rounded-lg border border-ink-700 bg-[linear-gradient(160deg,#122327,#0A1719)] p-4">
           <p className="font-serif text-[22px] leading-[1.15] text-fog-100">I’ve read the whole recording.</p>
@@ -251,9 +273,10 @@ export default function AgentPanel() {
               <span key={l} className="rounded border border-ink-600 bg-ink-900/60 px-1.5 py-0.5 text-fog-300"><b className="text-fog-100 font-medium">{n}</b> {l}</span>
             ))}
           </div>
-          <p className="mt-3 text-[13px] leading-relaxed text-fog-400">{smart ? 'Ask me anything about it, or tell me what to change: cuts, Shorts, captions, B-roll, chapters, or a title and description for posting.' : 'Tell me what to change.'} I’ll show a plan first, and everything I do lands as one run you can undo.</p>
+          <p className="mt-3 text-[13px] leading-relaxed text-fog-400">{smart ? 'Ask me anything about it, or tell me what to change: cuts, captions, transitions, colour, titles, sound, Shorts and more.' : 'Tell me what to change.'} I’ll show a plan first, and everything I do lands as one run you can undo.</p>
           {voice.supported && <p className="mt-2 flex items-center gap-1.5 text-[12px] text-fog-500"><Mic size={12} className="text-coral-500" />Or just say it: tap the mic<span className="max-md:hidden">, or press <kbd className="font-mono text-fog-300">Alt</kbd>+<kbd className="font-mono text-fog-300">Space</kbd></span>.</p>}
         </div>
+        {!chat.length && <AiGuide busy={busy} onPick={t => submit(t)} />}
         <AnimatePresence initial={false}>
           {chat.map(m => m.role === 'user' ? (
             <motion.div key={m.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .2, ease }}
@@ -268,13 +291,8 @@ export default function AgentPanel() {
           ))}
         </AnimatePresence>
       </div>
+      </div>
       <div className="shrink-0 border-t border-ink-700 p-3 bg-ink-900">
-        {!chat.length && <div className="flex gap-1.5 mb-2.5 overflow-x-auto pb-0.5 [scrollbar-width:none]">
-          {(smart ? AI_SUGGESTIONS : SUGGESTIONS).map(s => (
-            <button key={s} disabled={busy} onClick={() => submit(s)}
-              className="shrink-0 inline-flex items-center gap-1.5 rounded-full border border-ink-600 bg-ink-850 pl-2 pr-2.5 h-7 text-[12px] text-fog-300 hover:border-accent-400/60 hover:text-fog-100 transition-colors disabled:opacity-40"><Sparkle size={11} className="text-accent-400" />{s}</button>
-          ))}
-        </div>}
         <div className="relative rounded-lg border border-ink-600 bg-ink-850 focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-400/20 transition">
           <VoiceOverlay voice={voice} />
           <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder={smart ? 'Ask or describe the edit, e.g. “where do they talk about the mic?”' : 'Describe the edit, e.g. “cut the long pauses and keep it under 3 minutes”'}

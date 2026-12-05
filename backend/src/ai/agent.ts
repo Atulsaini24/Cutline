@@ -11,6 +11,8 @@ import {
   type Plan, type PlanExtras, type PlanItem, type Prefs, type PublishKit,
 } from '../../../shared/planner'
 import { BROLL_LIBRARY, MUSIC_LIBRARY } from '../../../shared/sample'
+import { CAPTION_STYLES, LOOK_IDS, TRANSITION_IDS, lookError, lookInfo, resolveLook, transitionInfo, type CaptionLook, type LookId, type TransitionKind } from '../../../shared/fx'
+import { quickPlan } from '../../../shared/quick'
 import { applyOp, validateOp, type OpRecord, type TimelineState, type Short } from '../../../shared/timeline'
 import type { MediaIndex, Range } from '../../../shared/types'
 
@@ -65,6 +67,9 @@ Reply with ONE JSON object and nothing else, in this shape (leave out or empty a
   "broll": [ { "sentence": 16, "asset": "mic", "reason": "they start talking about the mic" } ],
   "chapters": [ { "sentence": 0, "title": "Intro" } ],
   "audio": null,
+  "transitions": null,
+  "look": null,
+  "texts": [ { "kind": "title", "sentence": 0, "text": "Sleep, explained", "sub": "Episode 12", "seconds": 3 } ],
   "publish": null
 }
 Field meanings:
@@ -74,23 +79,26 @@ Field meanings:
 - removeRetakes: true removes every sentence marked {earlier take of ...}.
 - shortenPausesOver: a number of seconds (for example 1.5) to shorten every longer pause, or null.
 - "group" is one of: ${LLM_GROUPS.join(', ')}.
-- captions: {"on": true or false, "style": "clean" | "bold" | "boxed"} to switch captions or change their look; null to leave them.
+- captions: to switch captions or change their look, null to leave them: {"on": true or false, "style": "clean" | "bold" | "boxed" | "karaoke" | "pop" | "neon" | "minimal", "color": "#RRGGBB", "highlight": "#RRGGBB", "position": "top" | "middle" | "bottom", "size": "S" | "M" | "L", "uppercase": true or false, "wordsAtOnce": 0 to 6 (0 = full lines), "animation": "none" | "highlight" | "karaoke" | "pop" | "glow"}. Include only the keys that change. Styles: clean (simple lines), bold (big words, spoken one lights up), boxed (dark box), karaoke (words fill with colour), pop (words bounce in, Shorts style), neon (glow), minimal (small serif).
+- transitions: {"kind": "dissolve" | "dip" | "flash" | "zoom" | "slide" | "wipe" | "blur" | null} puts that transition on every cut (dip = fade through black, flash = quick white flash, zoom = punch in); null kind removes them. Leave the field null for no change.
+- look: a colour look for the whole video: "warm" | "cool" | "vivid" | "cinematic" (teal and orange with film bars) | "vintage" | "mono" (black and white) | "none" (original colours); null for no change.
+- texts: text on screen. kind "title" (big centred title), "lower" (lower third: a name and role, bottom left) or "callout" (a short pill at the top: a stat, tip or joke). It appears when that sentence starts and stays "seconds" seconds (1 to 10). "text" is at most 60 characters; "sub" is an optional second line for titles and lower thirds. Use the speakers' real names for lower thirds.
 - broll: cutaway shots laid over a sentence, only from the B-roll library listed in the message, only where the shot matches what is being said.
 - audio: {"studio": true or false, "music": "lofi" | "ambient" | null, "musicVol": 0 to 1} to clean up the sound (Studio sound removes hiss and rumble, adds presence, evens levels) or to add, change or remove background music from the music library in the message. Music always dips under speech by itself. Leave out keys you don't change; null for no change.
 - chapters: chapter markers to add to the timeline, each starting on the sentence that opens the section. The first chapter starts at S0.
 - publish: when asked for titles, a description, chapters for YouTube, hashtags or "get it ready to post": {"titles": [three title ideas], "description": "a 2 to 4 sentence description in the creator's voice", "chapters": [{"sentence": 0, "title": "Intro"}], "hashtags": ["#tag"]}.
 Rules:
 - Use cutSentences for whole sentences and cutPhrases for part of one sentence. Copy phrase text exactly; never paraphrase.
-- Do only what the instruction asks. Leave captions, broll, chapters, audio and publish out unless the creator asks for them (or for something like "make it ready to post"). Use the switches instead of listing fillers or pauses one by one.
+- Do only what the instruction asks. Leave captions, broll, chapters, audio, transitions, look, texts and publish out unless the creator asks for them (or for something like "make it ready to post"). Use the switches instead of listing fillers or pauses one by one.
 - When you write to the creator (summary, answer, labels, reasons), never mention sentence numbers like S15: quote the words or give the time instead, like "at 1:03".
 - Earlier turns of the conversation are given for context: "undo that" or "do the same for the ending" refer to them.
 - Never cut words marked ✂ again. Keep the meaning intact.${prefs.keepJokes ? ' Keep jokes, laughter and asides that land.' : ''}
 - Cutting strength is ${k.label}: when asked to tighten or clean up, shorten pauses over ${(k.pause / 1000).toFixed(1)}s.
 - A Short is a self-contained 20 to 60 second stretch of consecutive sentences that opens on a strong line. Score it 0 to 100.
-- If something can't be done with these tools (for example colour grading or changing what someone said), say so kindly in the summary and suggest the closest thing you can do.`
+- If something can't be done with these tools (for example changing what someone said in the audio, generating new footage, removing a background or moving the camera), say so kindly in the summary and suggest the closest thing you can do.`
 }
 
-interface Proposal { audio?: any; summary?: string; answer?: string | null; moments?: any[]; removeFillers?: boolean; removeRetakes?: boolean; shortenPausesOver?: number | null; cutSentences?: any[]; cutPhrases?: any[]; cutRanges?: any[]; shorts?: any[]; captions?: any; broll?: any[]; chapters?: any[]; publish?: any }
+interface Proposal { transitions?: any; look?: any; texts?: any[]; audio?: any; summary?: string; answer?: string | null; moments?: any[]; removeFillers?: boolean; removeRetakes?: boolean; shortenPausesOver?: number | null; cutSentences?: any[]; cutPhrases?: any[]; cutRanges?: any[]; shorts?: any[]; captions?: any; broll?: any[]; chapters?: any[]; publish?: any }
 const arr = (x: unknown) => (Array.isArray(x) ? x : [])
 
 function sentenceSpan(ix: MediaIndex, a: number, b: number): Range {
@@ -171,9 +179,45 @@ export function toPlan(ix: MediaIndex, st: TimelineState, log: OpRecord[], input
   if (c && typeof c === 'object') {
     const cap: NonNullable<PlanExtras['captions']> = {}
     if (typeof c.on === 'boolean' && c.on !== st.cap.on) cap.on = c.on
-    if (['clean', 'bold', 'boxed'].includes(c.style) && c.style !== st.cap.style) cap.style = c.style
+    if ((CAPTION_STYLES as readonly string[]).includes(c.style) && c.style !== st.cap.style) cap.style = c.style
     if (cap.on !== undefined || cap.style) extras.captions = cap
+    // finer changes to the look, each checked like a manual one
+    const want: Partial<CaptionLook> = {}
+    const hex = (v: unknown) => (typeof v === 'string' && /^#?[0-9a-f]{6}$/i.test(v) ? ('#' + v.replace('#', '')).toUpperCase() : undefined)
+    if (hex(c.color)) want.color = hex(c.color)
+    if (hex(c.highlight ?? c.accent)) want.accent = hex(c.highlight ?? c.accent)
+    if (['top', 'middle', 'bottom'].includes(c.position)) want.pos = c.position
+    if (['S', 'M', 'L'].includes(c.size)) want.size = c.size
+    if (typeof c.uppercase === 'boolean') want.upper = c.uppercase
+    const wa = Number(c.wordsAtOnce); if (c.wordsAtOnce != null && Number.isInteger(wa) && wa >= 0 && wa <= 6) want.chunk = wa
+    if (['none', 'highlight', 'karaoke', 'pop', 'glow'].includes(c.animation)) want.anim = c.animation
+    const cur = resolveLook(cap.style ?? st.cap.style, cap.style ? {} : st.cap.look)
+    const diff = Object.fromEntries(Object.entries(want).filter(([k, v]) => cur[k as keyof CaptionLook] !== v)) as Partial<CaptionLook>
+    if (Object.keys(diff).length && !lookError(diff)) extras.captionLook = diff
   }
+  const tr = input.transitions
+  if (tr && typeof tr === 'object' && 'kind' in tr) {
+    const kind = tr.kind === null || tr.kind === 'none' ? null : TRANSITION_IDS.includes(tr.kind) ? tr.kind as TransitionKind : undefined
+    if (kind === undefined) errors.push(`transitions: "${tr.kind}" is not one of ${TRANSITION_IDS.join(', ')}`)
+    else if (kind !== (st.fx?.transAll ?? null) || Object.keys(st.fx?.trans ?? {}).length) extras.transitions = { kind }
+  }
+  if (typeof input.look === 'string') {
+    const look = input.look === 'none' ? null : LOOK_IDS.includes(input.look) ? input.look as LookId : undefined
+    if (look === undefined) errors.push(`look: "${input.look}" is not one of ${LOOK_IDS.join(', ')}, none`)
+    else if (look !== (st.fx?.look ?? null)) extras.look = { look }
+  }
+  const texts = arr(input.texts).flatMap((t: any) => {
+    const si = Number(t?.sentence ?? 0)
+    if (!inShown(si)) { errors.push(`text S${t?.sentence}: sentence number out of range`); return [] }
+    const kind = (['title', 'lower', 'callout'] as const).find(k => k === t?.kind || (k === 'lower' && /lower/i.test(String(t?.kind))))
+    const text = clip(t?.text, 60), sub = clip(t?.sub, 80) || undefined
+    if (!kind || !text) { errors.push(`text S${si}: needs a kind (title, lower or callout) and some text`); return [] }
+    const secs = Math.max(1, Math.min(10, Number(t?.seconds) || (kind === 'title' ? 3 : 4)))
+    const at = si === 0 ? (st.v1[0]?.s ?? 0) : ix.sentences[si].s
+    if (st.texts?.some(x => x.text === text && Math.abs(x.at - at) < 2000)) return []
+    return [{ kind, text, sub: kind === 'callout' ? undefined : sub, at, dur: Math.round(secs * 1000) }]
+  }).slice(0, 10)
+  if (texts.length) extras.texts = texts
   const broll = arr(input.broll).flatMap((b: any) => {
     const si = Number(b?.sentence); const asset = BROLL_LIBRARY.find(a => a.id === b?.asset)
     if (!inShown(si) || !kept(si)) { errors.push(`broll S${b?.sentence}: that sentence is out of range or already cut`); return [] }
@@ -209,6 +253,12 @@ export function toPlan(ix: MediaIndex, st: TimelineState, log: OpRecord[], input
   return { plan, errors }
 }
 
+/** A plan made by the instant parser. */
+export function instantPlan(q: { extras: PlanExtras; said: string[] }): Plan {
+  const list = q.said.length > 1 ? `${q.said.slice(0, -1).join(', ')} and ${q.said[q.said.length - 1]}` : q.said[0]
+  return { summary: `Done: ${list}.`, groups: [], shorts: [], items: [], total: 0, ms: 0, adjusted: 0, source: 'rules', extras: q.extras }
+}
+
 export function rulesFallback(ix: MediaIndex, st: TimelineState, instruction: string, prefs: Prefs, why?: string): Plan {
   const intent = parseIntent(instruction)
   if (intentIsEmpty(intent)) return { summary: why ? `${why} ${RULES_HELP}` : RULES_HELP, groups: [], shorts: [], items: [], total: 0, ms: 0, adjusted: 0, source: 'rules' }
@@ -218,6 +268,9 @@ export function rulesFallback(ix: MediaIndex, st: TimelineState, instruction: st
 
 export async function planEdit(ix: MediaIndex, st: TimelineState, log: OpRecord[], instruction: string, prefs: Prefs, step: (s: string) => void, history: Turn[] = []): Promise<AgentResult> {
   const base = { provider: 'rules', model: null, usage: null, llmMs: 0 }
+  // style and sound requests need no model: answered instantly
+  const quick = quickPlan(instruction, st, { ix })
+  if (quick) { step('Understood instantly, no AI call needed'); return { ...base, provider: 'instant', plan: instantPlan(quick) } }
   step('Reading the transcript, shots and speakers')
   if (config.llm.id === 'none') {
     step('Planning the edit with the built-in planner'); step('Checking each edit against the current timeline')
@@ -231,7 +284,8 @@ export async function planEdit(ix: MediaIndex, st: TimelineState, log: OpRecord[
   const library = BROLL_LIBRARY.map(a => `${a.id}: ${a.desc} (${(a.dur / 1000).toFixed(1)}s)`).join('\n')
   const au = st.audio ?? { studio: false, music: null, musicVol: 0.5 }
   const sound = `Studio sound is ${au.studio ? 'on' : 'off'}. Music: ${au.music ? `${MUSIC_LIBRARY.find(m => m.id === au.music)?.name ?? au.music} at ${Math.round(au.musicVol * 100)}%` : 'none'}.`
-  const cap = `${sound} Captions are ${st.cap.on ? `on, style ${st.cap.style}` : 'off'}. ${st.markers.length ? `Chapter markers: ${st.markers.map(m => `${m.label} at ${fmt(m.at)}`).join(', ')}.` : 'No chapter markers yet.'} ${st.shorts.length ? `Shorts already made: ${st.shorts.map(x => `"${x.title}"`).join(', ')}.` : ''}`
+  const fxNow = `Transitions: ${st.fx?.transAll ? `${transitionInfo(st.fx.transAll)?.label} on every cut` : 'plain cuts'}. Colour look: ${lookInfo(st.fx?.look)?.label ?? 'original'}. ${st.texts?.length ? `Text on screen: ${st.texts.map(t => `${t.kind} "${t.text}" at ${fmt(t.at)}`).join(', ')}.` : 'No text on screen.'}`
+  const cap = `${sound} ${fxNow} Captions are ${st.cap.on ? `on, style ${st.cap.style}${Object.keys(st.cap.look ?? {}).length ? ` customised (${Object.entries(st.cap.look!).map(([k, v]) => `${k} ${v}`).join(', ')})` : ''}` : 'off'}. ${st.markers.length ? `Chapter markers: ${st.markers.map(m => `${m.label} at ${fmt(m.at)}`).join(', ')}.` : 'No chapter markers yet.'} ${st.shorts.length ? `Shorts already made: ${st.shorts.map(x => `"${x.title}"`).join(', ')}.` : ''}`
   const past = history.slice(-8).map(t => `${t.role === 'user' ? 'Creator' : 'You'}: ${t.text.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')
   const user = `Recording: ${fmt(ix.duration)} long, ${ix.sentences.length} sentences, ${fmt(seqLen(st))} after the current edit.\n${cap}\n\nB-roll library:\n${library}\n\n${tr.text}\n\n${past ? `Earlier in this conversation:\n${past}\n\n` : ''}Instruction from the creator: “${instruction}”\n\nReply with the JSON object only.`
   const messages = [{ role: 'system' as const, content: systemPrompt(prefs) }, { role: 'user' as const, content: user }]

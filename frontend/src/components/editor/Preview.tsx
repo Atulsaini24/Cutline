@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useEditor, usePlayback } from '../../store/editor'
-import { drawCaption } from '../../lib/draw'
-import { amp, INDEX, isSample, sentAt, speaker, wordAt } from '../../lib/sample'
+import { drawCue, drawText, drawTransition, finishLook, lookFilter } from '../../lib/fxdraw'
+import { captionCues, cueAt, resolveLook, seamTransitions } from '../../../../shared/fx'
+import { amp, INDEX, isSample, SENTS, sentAt, speaker, wordAt } from '../../lib/sample'
+import clsx from 'clsx'
 import { route, setStudio, stopAll, syncMusic } from '../../lib/audio'
-import { srcToTl, tlToSrc } from '../../lib/timeline'
+import { keptIn, srcToTl, tlToSrc } from '../../lib/timeline'
 import { mediaUrl } from '../../lib/api'
 
 const base = (((import.meta as any).env?.BASE_URL as string) ?? '/') + 'media/'
@@ -39,6 +41,22 @@ export default function Preview() {
   const [buffering, setBuffering] = useState(false)
   const pool = useRef(new Map<string, HTMLVideoElement>())
   const repaint = useRef<() => void>(() => {})
+  // double-click a caption in the player to fix its words right there
+  const cuesRef = useRef<{ cues: ReturnType<typeof captionCues>; pos: string }>({ cues: [], pos: 'bottom' })
+  const [capEdit, setCapEdit] = useState<{ sent: number; text: string; pos: string } | null>(null)
+  const openCapEdit = () => {
+    const t = usePlayback.getState().t; const { cues, pos } = cuesRef.current
+    const cue = cueAt(cues, t) ?? cues.find(c => Math.abs(c.a - t) < 1500); if (!cue) return
+    usePlayback.getState().setPlaying(false)
+    const st = useEditor.getState(); const s = SENTS[cue.sent]
+    const kept = s ? s.w.filter(w => keptIn(st.ranges(), (w.s + w.e) / 2) && w.text !== '(speech)').map(w => w.text).join(' ') : ''
+    setCapEdit({ sent: cue.sent, text: st.tl.cap.edits[cue.sent] ?? kept, pos })
+  }
+  const saveCapEdit = (v: string) => {
+    if (!capEdit) return
+    const text = v.trim(); if (text !== capEdit.text) useEditor.getState().commit([{ type: 'captionEdit', author: 'user', label: `Edited caption “${text.slice(0, 28)}${text.length > 28 ? '…' : ''}”`, p: { sent: capEdit.sent, text } }])
+    setCapEdit(null)
+  }
   const clip = (name: string) => {
     let v = pool.current.get(name)
     if (!v) {
@@ -80,6 +98,17 @@ export default function Preview() {
       }
     }
     let painted = false
+    // the creative layer for this version of the edit: caption cues, transitions and text, all in timeline ms
+    const st0 = useEditor.getState(); const r0 = st0.ranges()
+    const look = resolveLook(st0.tl.cap.style, st0.tl.cap.look, vertical)
+    const cues = st0.tl.cap.on || vertical ? captionCues(INDEX, r0, look, st0.tl.cap.edits) : []
+    cuesRef.current = { cues, pos: look.pos }
+    const seams = seamTransitions(r0, st0.tl.fx)
+    const texts = vertical ? [] : (st0.tl.texts ?? []).map(o => ({ o, a: srcToTl(r0, o.at) }))
+    const grade = st0.tl.fx?.look ?? null
+    // the last frame before a cut, held so a transition can blend it into the next shot
+    const snap = document.createElement('canvas'); snap.width = cv.width; snap.height = cv.height
+    let snapT: number | null = null
     const draw = (pb: { t: number; playing: boolean; rate: number; skim: number | null }) => {
       const st = useEditor.getState(); const r = st.ranges(); const W = cv.width, H = cv.height
       if (!r.length) { ctx.fillStyle = '#030809'; ctx.fillRect(0, 0, W, H); main.pause(); voice?.pause(); return }
@@ -99,17 +128,22 @@ export default function Preview() {
       syncMusic(mix?.music ?? null, t, live, speaking, mix?.musicVol ?? 0.5, pb.rate)
       if (br) {
         const bv = clip(BROLL_CLIP[br.asset] ?? 'mic'); sync(bv, br.at, live, pb.rate, true); main.pause()
-        painted = bv.readyState >= 2 && cover(ctx, bv, W, H)
+        ctx.filter = lookFilter(grade); painted = bv.readyState >= 2 && cover(ctx, bv, W, H); ctx.filter = 'none'
         if (!painted) { ctx.fillStyle = '#071012'; ctx.fillRect(0, 0, W, H) }
       } else {
         pool.current.forEach(v => { if (v !== main && v !== voice && !v.paused) v.pause() })
         main.muted = demo
         sync(main, src, live, pb.rate, demo)
         const cx = vertical ? (demo ? SPK_X[s.spk] ?? .5 : .5) : .5
-        painted = main.readyState >= 2 && cover(ctx, main, W, H, cx)
+        ctx.filter = lookFilter(grade); painted = main.readyState >= 2 && cover(ctx, main, W, H, cx); ctx.filter = 'none'
         if (!painted) { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#122327'); g.addColorStop(1, '#061012'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H) }
       }
-      if (st.tl.cap.on || vertical) drawCaption(ctx, W, H, src, r, vertical ? 'bold' : st.tl.cap.style, vertical, !vertical ? st.tl.cap.edits[s.i] : undefined)
+      finishLook(ctx, W, H, grade, vertical)
+      const seam = seams.find(sm => t >= sm.at && t < sm.at + sm.ms)
+      if (seam && snapT !== null && snapT < seam.at && seam.at - snapT < 700) drawTransition(ctx, W, H, snap, seam.kind, (t - seam.at) / seam.ms)
+      else if (painted) { snap.getContext('2d')!.drawImage(cv, 0, 0); snapT = t }
+      for (const x of texts) if (t >= x.a && t < x.a + x.o.dur) drawText(ctx, W, H, x.o, x.a, t, !live)
+      const cue = cueAt(cues, t); if (cue) drawCue(ctx, W, H, cue, t, look, vertical)
       setSpk(p => p === s.spk ? p : s.spk)
     }
     const run = () => draw(usePlayback.getState())
@@ -129,7 +163,18 @@ export default function Preview() {
   return (
     <div ref={stage} className="relative flex-1 min-h-0 grid place-items-center">
       <motion.div layout transition={{ type: 'spring', stiffness: 260, damping: 30 }} className="relative rounded-md overflow-hidden bg-black shadow-[0_30px_80px_-30px_rgba(0,0,0,.9)] ring-1 ring-fog-100/10" style={{ width: box.w, height: box.h }}>
-        <canvas ref={canvas} className="block w-full h-full" />
+        <canvas ref={canvas} className="block w-full h-full" onDoubleClick={openCapEdit} title="Double-click a caption to edit its words" />
+        <AnimatePresence>
+          {capEdit && (
+            <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className={clsx('absolute inset-x-[8%] z-10', capEdit.pos === 'top' ? 'top-[10%]' : capEdit.pos === 'middle' ? 'top-[42%]' : 'bottom-[7%]')}>
+              <textarea autoFocus defaultValue={capEdit.text} aria-label="Edit this caption" rows={2} placeholder="Leave empty to hide this caption"
+                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveCapEdit((e.target as HTMLTextAreaElement).value) } if (e.key === 'Escape') setCapEdit(null); e.stopPropagation() }}
+                onBlur={e => saveCapEdit(e.target.value)}
+                className="w-full resize-none rounded-lg bg-black/80 backdrop-blur border-2 border-accent-400 px-3 py-2 text-center text-[15px] font-semibold text-white outline-none shadow-lift" />
+              <div className="mt-1 text-center text-[11px] text-fog-200/80"><kbd className="font-mono">Enter</kbd> to save · <kbd className="font-mono">Esc</kbd> to cancel · empty hides it</div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         {/* monitor overlay: safe-area corners and the speaker on screen */}
         <div aria-hidden className="absolute inset-[6%] pointer-events-none opacity-60">
           {['left-0 top-0 border-l border-t', 'right-0 top-0 border-r border-t', 'left-0 bottom-0 border-l border-b', 'right-0 bottom-0 border-r border-b'].map(c => <span key={c} className={'absolute w-4 h-4 border-fog-100/50 ' + c} />)}
