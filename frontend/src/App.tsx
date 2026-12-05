@@ -39,7 +39,7 @@ export default function App() {
           <Route path="*" element={wrap(<NotFound />)} />
         </Routes>
       </AnimatePresence>
-      <Toaster theme="dark" position="bottom-right" toastOptions={{ style: { background: '#122327', border: '1px solid #2A444A', color: '#F3EADB', fontFamily: 'Geist, sans-serif', fontSize: 13.5, borderRadius: 6 } }} />
+      <Toaster theme="dark" position="top-center" offset={64} toastOptions={{ style: { background: '#122327', border: '1px solid #2A444A', color: '#F3EADB', fontFamily: 'Geist, sans-serif', fontSize: 13.5, borderRadius: 6 } }} />
     </MotionConfig>
   )
 }

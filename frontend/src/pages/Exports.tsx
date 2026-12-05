@@ -8,7 +8,7 @@ import { toast } from 'sonner'
 import clsx from 'clsx'
 import { Button, Pill, Segmented } from '../components/ui'
 import { AppShell } from '../components/site'
-import { frameCanvas } from '../lib/draw'
+import { poster } from '../components/editor/Preview'
 import { SENTS } from '../lib/sample'
 
 type Kind = 'main' | 'short'
@@ -35,7 +35,7 @@ export default function Exports() {
   const [tab, setTab] = useState<'all' | Kind>('all')
   const [busy, setBusy] = useState<string | null>(null)
   const [remote, setRemote] = useState<Render[] | null>(null)
-  const thumbs = useMemo(() => Object.fromEntries(DEMO.map(r => [r.id, frameCanvas(r.src, r.kind === 'short' ? 640 : 480, r.kind === 'short' ? 360 : 270).toDataURL('image/jpeg', .85)])), [])
+  const thumbs = useMemo(() => ({ r1: poster('studio-hd'), 'short-8': poster('announcer-v'), r3: poster('laugh-v'), r4: poster('portrait-v') }) as Record<string, string>, [])
   const load = () => req('GET', '/renders').then(d => setRemote(d.renders.map((r: any): Render => ({
     remote: true, id: r.id, title: r.title, project: r.projectTitle, kind: r.kind, src: 0, error: r.error, note: r.note,
     dur: r.duration ? mmss(r.duration) : '—', size: r.size ? `${(r.size / 1024 ** 2).toFixed(1)} MB` : '—', status: r.status, progress: Math.round(r.progress * 100),

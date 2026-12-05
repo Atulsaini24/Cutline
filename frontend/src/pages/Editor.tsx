@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Check, CloudOff, Command, Loader2, Redo2, Undo2, Upload } from 'lucide-react'
+import { motion } from 'framer-motion'
+import clsx from 'clsx'
+import { AlignLeft, Captions, Check, ChevronRight, Clapperboard, CloudOff, History, Keyboard, Loader2, PenLine, Redo2, Search, Share2, Undo2, Upload } from 'lucide-react'
 import { useSession } from '../lib/session'
 import { fillerOps, useEditor, usePlayback } from '../store/editor'
 import { seqDur, srcToTl } from '../lib/timeline'
 import { SUGGESTIONS } from '../lib/agent'
-import { Button, IconButton, Tabs } from '../components/ui'
+import { Button, IconButton, Kbd, Logo } from '../components/ui'
+import { SequenceBar, Transport } from '../components/editor/Transport'
 import Preview from '../components/editor/Preview'
 import Timeline from '../components/editor/Timeline'
 import Transcript, { cutSelectedWords } from '../components/editor/Transcript'
@@ -13,9 +16,8 @@ import AgentPanel from '../components/editor/AgentPanel'
 import { CaptionsPanel, HistoryPanel, MediaPanel } from '../components/editor/SidePanels'
 import { CommandPalette, ExportDialog, type Cmd } from '../components/editor/Overlays'
 
-type LeftTab = 'tx' | 'media' | 'caps'
-type RightTab = 'agent' | 'hist'
-type AnyTab = LeftTab | RightTab
+type LeftTab = 'tx' | 'caps' | 'media' | 'hist'
+type AnyTab = LeftTab | 'agent'
 
 function useWide() {
   const q = '(min-width: 1024px)'
@@ -61,7 +63,6 @@ export default function Editor() {
   }, [id])
   const wide = useWide()
   const [left, setLeft] = useState<LeftTab>('tx')
-  const [right, setRight] = useState<RightTab>('agent')
   const [mobileTab, setMobileTab] = useState<AnyTab>('agent')
   const [exportOpen, setExportOpen] = useState(false)
   const [cmdOpen, setCmdOpen] = useState(false)
@@ -102,13 +103,13 @@ export default function Editor() {
   }, [exportOpen, cmdOpen, undo, redo])
 
   const commands: Cmd[] = useMemo(() => [
-    ...SUGGESTIONS.map(s => ({ id: 'ai-' + s, group: 'Ask AI', label: s, run: () => { setRight('agent'); setMobileTab('agent'); send(s) } })),
+    ...SUGGESTIONS.map(s => ({ id: 'ai-' + s, group: 'Ask AI', label: s, run: () => { setMobileTab('agent'); send(s) } })),
     { id: 'play', group: 'Playback', label: 'Play or pause', hint: 'Space', run: () => { const p = usePlayback.getState(); p.setPlaying(!p.playing) } },
     { id: 'split', group: 'Edit', label: 'Split at playhead', hint: 'S', run: () => (window as any).__cutline?.split() },
     { id: 'undo', group: 'Edit', label: 'Undo', hint: '⌘Z', run: undo },
     { id: 'redo', group: 'Edit', label: 'Redo', hint: '⇧⌘Z', run: redo },
     { id: 'export', group: 'File', label: 'Export', run: () => setExportOpen(true) },
-    { id: 'hist', group: 'View', label: 'Show history', run: () => { setRight('hist'); setMobileTab('hist') } },
+    { id: 'hist', group: 'View', label: 'Show history', run: () => { setLeft('hist'); setMobileTab('hist') } },
     { id: 'caps', group: 'View', label: 'Edit captions', run: () => { setLeft('caps'); setMobileTab('caps') } },
     { id: 'main', group: 'View', label: 'Go to main edit', run: () => { setSeq('main'); usePlayback.getState().setT(0) } },
     ...tl.shorts.map((s, i) => ({ id: s.id, group: 'View', label: `Watch Short ${i + 1}: ${s.title}`, run: () => { setSeq(s.id); usePlayback.getState().setT(0); usePlayback.getState().setPlaying(true) } })),
@@ -118,28 +119,35 @@ export default function Editor() {
     { id: 'loop', group: 'Playback', label: 'Toggle loop', run: () => usePlayback.getState().setLoop(!usePlayback.getState().loop) },
   ], [tl.shorts, undo, redo, send])
 
-  const leftContent = { tx: <Transcript />, media: <MediaPanel />, caps: <CaptionsPanel /> }
-  const rightContent = { agent: <AgentPanel />, hist: <HistoryPanel /> }
-  const histLabel = <span className="inline-flex items-center gap-1.5">History <span className="rounded bg-ink-700 px-1.5 text-[10.5px] text-fog-300">{log.length}</span></span>
+  const leftContent: Record<LeftTab, JSX.Element> = { tx: <Transcript />, caps: <CaptionsPanel />, media: <MediaPanel />, hist: <HistoryPanel /> }
+  const RAIL: { id: LeftTab; label: string; icon: JSX.Element; badge?: number }[] = [
+    { id: 'tx', label: 'Transcript', icon: <AlignLeft size={18} /> },
+    { id: 'caps', label: 'Captions', icon: <Captions size={18} /> },
+    { id: 'media', label: 'Media', icon: <Clapperboard size={18} /> },
+    { id: 'hist', label: 'History', icon: <History size={18} />, badge: log.length },
+  ]
+  const saveState = projectId ? (syncing ? <><Loader2 size={12} className="animate-spin" />Saving</> : <><Check size={12} className="text-jade-400" />Saved</>) : <><CloudOff size={12} />{mode === 'online' ? 'Demo · saved in this browser' : 'Demo · offline'}</>
 
   return (
-    <div className="h-full flex flex-col bg-ink-950 overflow-hidden lg:overflow-hidden max-lg:overflow-y-auto max-lg:h-auto max-lg:min-h-full">
+    <div className="h-full flex flex-col bg-ink-950 overflow-hidden max-lg:overflow-y-auto max-lg:h-auto max-lg:min-h-full">
       {/* top bar */}
-      <header className="flex items-center gap-2 px-3 h-12 border-b border-ink-700 bg-ink-900 shrink-0">
-        <IconButton label="Back to projects" onClick={() => nav('/projects')}><ArrowLeft size={17} /></IconButton>
-        <input value={title} onChange={e => setTitle(e.target.value)} aria-label="Project name"
-          className="min-w-0 w-[min(340px,40vw)] bg-transparent rounded-md px-2 py-1 font-medium text-[14px] border border-transparent hover:border-ink-600 focus:border-accent-400 outline-none truncate" />
-        <span className="hidden sm:inline text-[12px] text-fog-500 whitespace-nowrap">
-          Version {cursor}{cursor < log.length ? ` of ${log.length}` : ''}
-        </span>
-        <span className="hidden md:inline-flex items-center gap-1.5 text-[12px] text-fog-500 whitespace-nowrap" title={projectId ? 'Every edit is validated and saved on the server' : 'Demo mode: edits are kept in this browser'}>
-          {projectId ? (syncing ? <><Loader2 size={13} className="animate-spin" />Saving</> : <><Check size={13} className="text-jade-400" />Saved</>) : <><CloudOff size={13} />{mode === 'online' ? 'Demo, saved in this browser' : 'Offline demo'}</>}
-        </span>
+      <header className="relative z-20 flex items-center gap-2 px-2.5 h-[52px] border-b border-ink-700 bg-ink-900/95 backdrop-blur shrink-0">
+        <Link to="/projects" aria-label="Back to projects" title="Back to projects" className="grid place-items-center w-9 h-9 rounded-md hover:bg-ink-800"><Logo label={false} size={22} /></Link>
+        <nav aria-label="Breadcrumb" className="min-w-0 flex items-center gap-1 text-[13px]">
+          <Link to="/projects" className="hidden sm:inline text-fog-400 hover:text-fog-100 transition-colors">Projects</Link>
+          <ChevronRight size={14} className="hidden sm:inline text-fog-500 shrink-0" />
+          <input value={title} onChange={e => setTitle(e.target.value)} aria-label="Project name"
+            className="min-w-0 w-[min(320px,42vw)] bg-transparent rounded-md px-1.5 py-1 font-medium text-fog-100 border border-transparent hover:border-ink-600 focus:border-accent-400 outline-none truncate" />
+        </nav>
+        <span className="hidden md:inline-flex items-center gap-1.5 h-6 px-2 rounded-full border border-ink-700 bg-ink-850 text-[11.5px] text-fog-400 whitespace-nowrap" title={projectId ? 'Every edit is validated and saved on the server' : 'Demo project: edits are kept in this browser'}>{saveState}</span>
         <div className="ml-auto flex items-center gap-1">
-          <IconButton label="Undo (⌘Z)" disabled={!cursor} onClick={undo}><Undo2 size={17} /></IconButton>
-          <IconButton label="Redo (⇧⌘Z)" disabled={cursor >= log.length} onClick={redo}><Redo2 size={17} /></IconButton>
-          <Button size="sm" variant="ghost" className="hidden md:inline-flex" icon={<Command size={14} />} onClick={() => setCmdOpen(true)}>Commands</Button>
-          <span className="w-px h-5 bg-ink-700 mx-1 hidden md:block" />
+          <IconButton label="Undo (⌘Z)" disabled={!cursor} onClick={undo}><Undo2 size={16} /></IconButton>
+          <IconButton label="Redo (⇧⌘Z)" disabled={cursor >= log.length} onClick={redo}><Redo2 size={16} /></IconButton>
+          <button onClick={() => setCmdOpen(true)} className="hidden md:inline-flex items-center gap-2 h-8 pl-2.5 pr-1.5 ml-1 rounded-md border border-ink-700 bg-ink-850 text-[12.5px] text-fog-400 hover:text-fog-100 hover:border-ink-600 transition-colors">
+            <Search size={13} />Search commands<Kbd>⌘K</Kbd>
+          </button>
+          <span className="w-px h-5 bg-ink-700 mx-1.5 hidden md:block" />
+          <Button size="sm" variant="secondary" className="hidden sm:inline-flex" icon={<Share2 size={14} />} onClick={() => nav('/share/short-8')}>Share</Button>
           <Button size="sm" variant="agent" icon={<Upload size={14} />} onClick={() => setExportOpen(true)}>Export</Button>
         </div>
       </header>
@@ -147,38 +155,52 @@ export default function Editor() {
       {status !== 'ready' ? (
         <div className="flex-1 grid place-items-center p-10 text-center">
           {status === 'loading' ? <div className="flex flex-col items-center gap-3 text-fog-400"><Loader2 className="animate-spin text-accent-400" size={28} />Opening the project…</div>
-            : <div><div className="text-[18px] font-semibold">Can’t open this project yet</div><p className="text-fog-400 mt-2 max-w-[46ch]">{loadError}</p><div className="mt-5 flex gap-2 justify-center"><Button variant="primary" onClick={() => id && useEditor.getState().openRemote(id)}>Try again</Button><Link to="/projects" className="inline-flex items-center h-9 px-4 rounded-lg bg-ink-750 border border-ink-600 font-semibold text-sm">Projects</Link></div></div>}
+            : <div><div className="font-serif text-[28px]">Can’t open this project yet</div><p className="text-fog-400 mt-2 max-w-[46ch]">{loadError}</p><div className="mt-5 flex gap-2 justify-center"><Button variant="primary" onClick={() => id && useEditor.getState().openRemote(id)}>Try again</Button><Button variant="secondary" onClick={() => nav('/projects')}>Projects</Button></div></div>}
         </div>
       ) : wide ? (
-        <div className="flex-1 min-h-0 grid grid-cols-[minmax(300px,24vw)_minmax(0,1fr)_minmax(340px,26vw)]">
+        <div className="flex-1 min-h-0 grid grid-cols-[52px_minmax(280px,22vw)_minmax(0,1fr)_minmax(320px,25vw)]">
+          {/* icon rail */}
+          <nav aria-label="Panels" className="flex flex-col items-center gap-1 py-2 border-r border-ink-700 bg-ink-900">
+            {RAIL.map(r => (
+              <button key={r.id} aria-label={r.label} title={r.label} aria-pressed={left === r.id} onClick={() => setLeft(r.id)}
+                className={clsx('relative w-10 h-10 grid place-items-center rounded-lg transition-colors', left === r.id ? 'text-fog-100 bg-ink-750' : 'text-fog-500 hover:text-fog-200 hover:bg-ink-800')}>
+                {left === r.id && <motion.span layoutId="rail-mark" className="absolute -left-[7px] top-2 bottom-2 w-[3px] rounded-full bg-accent-400" />}
+                {r.icon}
+                {!!r.badge && <span className="absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-ink-600 text-[9.5px] leading-[15px] text-fog-200 font-mono">{r.badge}</span>}
+              </button>
+            ))}
+            <span className="mt-auto" />
+            <IconButton label="Keyboard shortcuts" onClick={() => setCmdOpen(true)}><Keyboard size={17} /></IconButton>
+          </nav>
           <aside className="min-h-0 flex flex-col border-r border-ink-700 bg-ink-900">
-            <Tabs id="left" value={left} onChange={setLeft} tabs={[{ id: 'tx', label: 'Transcript' }, { id: 'media', label: 'Media' }, { id: 'caps', label: 'Captions' }]} />
+            <div className="h-11 shrink-0 flex items-center px-4 border-b border-ink-700"><span className="eyebrow text-fog-300">{RAIL.find(r => r.id === left)!.label}</span></div>
             <div className="flex-1 min-h-0 overflow-y-auto">{leftContent[left]}</div>
           </aside>
-          <main className="min-h-0 min-w-0 flex flex-col p-4 bg-ink-950">
-            <Preview />
-            {seq !== 'main' && <div className="text-center mt-3"><Button size="sm" variant="ghost" onClick={() => { setSeq('main'); usePlayback.getState().setT(0) }}>Back to main edit</Button></div>}
+          <main className="min-h-0 min-w-0 flex flex-col bg-[radial-gradient(90%_70%_at_50%_40%,#0E1C1F,#061012)]">
+            <div className="h-11 shrink-0 flex items-center gap-3 px-3 border-b border-ink-700/70"><SequenceBar /></div>
+            <div className="flex-1 min-h-0 flex flex-col px-5 pt-4 pb-2"><Preview /></div>
+            <div className="shrink-0 px-4 pb-3"><Transport /></div>
           </main>
-          <aside className="min-h-0 flex flex-col border-l border-ink-700 bg-ink-900">
-            <Tabs id="right" value={right} onChange={setRight} tabs={[{ id: 'agent', label: 'Edit with AI' }, { id: 'hist', label: histLabel }]} />
-            <div className={right === 'agent' ? 'flex-1 min-h-0' : 'flex-1 min-h-0 overflow-y-auto'}>{rightContent[right]}</div>
-          </aside>
+          <aside className="min-h-0 flex flex-col border-l border-ink-700 bg-ink-900"><AgentPanel /></aside>
         </div>
       ) : (
         <div className="flex flex-col">
-          <div className="h-[min(58vw,46vh)] flex p-3"><Preview /></div>
-          <div className="overflow-x-auto bg-ink-900">
-            <Tabs id="mobile" value={mobileTab} onChange={setMobileTab} tabs={[{ id: 'agent', label: 'Edit with AI' }, { id: 'tx', label: 'Transcript' }, { id: 'hist', label: histLabel }, { id: 'media', label: 'Media' }, { id: 'caps', label: 'Captions' }]} />
+          <div className="border-b border-ink-700 px-2 py-1.5"><SequenceBar /></div>
+          <div className="h-[min(58vw,44vh)] flex p-3 bg-[radial-gradient(90%_70%_at_50%_40%,#0E1C1F,#061012)]"><Preview /></div>
+          <div className="px-3 pb-3"><Transport /></div>
+          <div role="tablist" className="sticky top-0 z-10 flex gap-1 overflow-x-auto px-2 py-1.5 border-y border-ink-700 bg-ink-900 [scrollbar-width:none]">
+            {([['agent', 'Edit with AI', <PenLine key="a" size={14} />], ...RAIL.map(r => [r.id, r.label, r.icon] as const)] as const).map(([k, l, ic]) => (
+              <button key={k} role="tab" aria-selected={mobileTab === k} onClick={() => setMobileTab(k as AnyTab)}
+                className={clsx('shrink-0 h-8 px-3 rounded-md inline-flex items-center gap-1.5 text-[13px] font-medium [&_svg]:w-[14px] [&_svg]:h-[14px]', mobileTab === k ? 'bg-ink-750 text-fog-100' : 'text-fog-400')}>{ic}{l}</button>
+            ))}
           </div>
-          <div className={`h-[52vh] bg-ink-900 ${mobileTab === 'agent' ? '' : 'overflow-y-auto'}`}>
-            {mobileTab in leftContent ? leftContent[mobileTab as LeftTab] : rightContent[mobileTab as RightTab]}
+          <div className={clsx('h-[60vh] bg-ink-900', mobileTab !== 'agent' && 'overflow-y-auto')}>
+            {mobileTab === 'agent' ? <AgentPanel /> : leftContent[mobileTab as LeftTab]}
           </div>
         </div>
       )}
 
-      {status === 'ready' && <div className="shrink-0">
-        <Timeline />
-      </div>}
+      {status === 'ready' && <div className="shrink-0"><Timeline /></div>}
 
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} commands={commands} />

@@ -32,10 +32,10 @@ export const speaker = (id: string) => SPEAKERS[id] ?? { name: id, color: '#B3AA
 
 export interface BrollAsset { id: string; name: string; dur: number }
 export const BROLL: BrollAsset[] = [
-  { id: 'blankets', name: 'Moving blankets on the wall', dur: 4000 },
+  { id: 'blankets', name: 'Treated room, soft light', dur: 4000 },
   { id: 'mic', name: 'Mic close-up', dur: 3500 },
-  { id: 'light', name: 'Soft light off the ceiling', dur: 4500 },
-  { id: 'mat', name: 'Foam mat under the keyboard', dur: 3000 },
+  { id: 'light', name: 'Host in headphones', dur: 4500 },
+  { id: 'mat', name: 'Mixing console', dur: 3000 },
 ]
 
 export function wordIdxAt(ms: number) {

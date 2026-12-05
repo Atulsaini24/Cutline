@@ -5,7 +5,8 @@ import clsx from 'clsx'
 import { useEditor, usePlayback } from '../../store/editor'
 import { BROLL, SENTS, SRC_DUR, STATS } from '../../lib/sample'
 import { keptIn, srcToTl, tlToSrc, type CaptionStyle, type OpRecord } from '../../lib/timeline'
-import { frameCanvas } from '../../lib/draw'
+import { BROLL_CLIP, DEMO_MAIN, poster } from './Preview'
+import { isSample } from '../../lib/sample'
 import { fmtShort, secs } from '../../lib/format'
 import { Button, Pill } from '../ui'
 
@@ -96,8 +97,8 @@ export function HistoryPanel() {
 export function MediaPanel() {
   const { title, seq, tl, commit, opN } = useEditor()
   const thumbs = useMemo(() => ({
-    raw: frameCanvas((SENTS[Math.min(8, SENTS.length - 1)]?.s ?? 0) + 400, 160, 90).toDataURL(),
-    ...Object.fromEntries(BROLL.map(b => [b.id, frameCanvas(0, 160, 90, b.id).toDataURL()])),
+    raw: isSample() ? poster(DEMO_MAIN) : '',
+    ...Object.fromEntries(BROLL.map(b => [b.id, poster(BROLL_CLIP[b.id] ?? 'mic')])),
   }) as Record<string, string>, [])
   const insert = (id: string) => {
     const a = BROLL.find(x => x.id === id)!
@@ -110,7 +111,7 @@ export function MediaPanel() {
       <section>
         <h3 className="text-[13px] font-semibold mb-2">Recording</h3>
         <div className="flex gap-3 items-center">
-          <img src={thumbs.raw} alt="" className="w-24 aspect-video rounded-lg object-cover" />
+          {thumbs.raw ? <img src={thumbs.raw} alt="" className="w-24 aspect-video rounded-md object-cover ring-1 ring-ink-600" /> : <span className="w-24 aspect-video rounded-md bg-ink-800 ring-1 ring-ink-600" />}
           <div className="min-w-0"><div className="text-[13.5px] font-semibold truncate">{title}</div><div className="text-[12px] text-fog-400">{fmtShort(SRC_DUR)}, 1920×1080, 29.97 fps</div><div className="mt-1"><Pill tone="ok">Indexed</Pill></div></div>
         </div>
       </section>
@@ -152,7 +153,7 @@ export function CaptionsPanel() {
       <div className="flex items-center justify-between gap-3">
         <label className="flex items-center gap-2.5 text-[13.5px] font-semibold cursor-pointer">
           <button role="switch" aria-checked={tl.cap.on} onClick={() => commit([{ type: 'captionsOn', author: 'user', label: tl.cap.on ? 'Turned captions off' : 'Turned captions on', p: { on: !tl.cap.on } }])}
-            className={clsx('relative w-9 h-5 rounded-full transition', tl.cap.on ? 'bg-jade-500' : 'bg-ink-600')}>
+            className={clsx('relative w-9 h-5 rounded-full transition', tl.cap.on ? 'bg-accent-400' : 'bg-ink-600')}>
             <motion.span layout className="absolute top-0.5 w-4 h-4 rounded-full bg-fog-100" style={{ left: tl.cap.on ? 18 : 2 }} />
           </button>
           Captions

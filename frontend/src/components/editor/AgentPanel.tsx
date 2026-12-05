@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowUp, Check, Eye, EyeOff, PenLine, Play, ShieldCheck, Undo2 } from 'lucide-react'
+import { ArrowUp, Check, Eye, EyeOff, PenLine, Play, ShieldCheck, Sparkle, Undo2 } from 'lucide-react'
 import clsx from 'clsx'
 import { runStatus, useEditor, usePlayback, type ChatMsg } from '../../store/editor'
 import { srcToTl } from '../../lib/timeline'
@@ -114,11 +114,11 @@ function PlanCard({ m }: { m: ChatMsg }) {
   )
 }
 
-function AiLine() {
+function AiChip() {
   const { ai, mode } = useSession()
-  if (mode !== 'online') return <span className="block mt-1.5 text-[12px] text-fog-500">Demo mode: the built-in planner runs in your browser.</span>
-  if (ai?.agent.configured) return <span className="block mt-1.5 text-[12px] text-fog-500">Planning with {ai.agent.label}{ai.agent.model ? ` (${ai.agent.model})` : ''}. Every edit is still checked before it reaches the timeline.</span>
-  return <span className="block mt-1.5 text-[12px] text-fog-500">Using the built-in planner. <a href="#/settings" className="text-accent-300 hover:underline">Connect a free AI</a> to handle any instruction.</span>
+  const label = mode === 'online' && ai?.agent.configured ? ai.agent.label : 'Built-in planner'
+  const tip = mode !== 'online' ? 'Demo mode: the built-in planner runs in your browser.' : ai?.agent.configured ? `Planning with ${ai.agent.label}${ai.agent.model ? ` (${ai.agent.model})` : ''}. Every edit is still checked before it reaches the timeline.` : 'Using the built-in planner. Connect a free AI in Settings to handle any instruction.'
+  return <a href="#/settings" title={tip} className="inline-flex items-center gap-1.5 h-6 px-2 rounded-full border border-ink-700 bg-ink-850 text-[11px] text-fog-400 hover:text-fog-100 hover:border-ink-600 transition-colors"><span className="w-1.5 h-1.5 rounded-full bg-jade-400" />{label}</a>
 }
 
 export default function AgentPanel() {
@@ -130,20 +130,22 @@ export default function AgentPanel() {
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <div className="flex items-center gap-3 px-4 py-3 border-b border-ink-700">
-        <span className="relative w-8 h-8 shrink-0 rounded-lg bg-accent-500/15 text-accent-300 grid place-items-center"><PenLine size={16} />{busy && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-accent-400 ring-2 ring-ink-900 animate-pulse" />}</span>
-        <div className="min-w-0">
-          <div className="text-[14px] font-semibold">AI editor</div>
-          <AnimatePresence mode="wait">
-            <motion.div key={String(busy)} initial={{ opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="text-[12px] text-fog-400">{busy ? 'Planning your edit…' : 'Plans first, then edits you can revert'}</motion.div>
-          </AnimatePresence>
-        </div>
+      <div className="h-11 shrink-0 flex items-center gap-2.5 px-4 border-b border-ink-700">
+        <span className="relative w-6 h-6 shrink-0 rounded-md bg-accent-400/15 text-accent-300 grid place-items-center"><PenLine size={13} />{busy && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-accent-400 ring-2 ring-ink-900 animate-pulse" />}</span>
+        <AnimatePresence mode="wait">
+          <motion.span key={String(busy)} initial={{ opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="eyebrow text-fog-300">{busy ? 'Planning your edit…' : 'Edit with AI'}</motion.span>
+        </AnimatePresence>
+        <span className="ml-auto"><AiChip /></span>
       </div>
       <div ref={list} className="flex-1 min-h-0 overflow-y-auto px-4 py-4 grid content-start gap-4">
-        <div className="text-[13.5px] leading-relaxed text-fog-200">
-          I’ve read the whole recording: {STATS.lines} {INDEX.source === 'segments' ? 'stretches of speech' : `lines from ${STATS.speakers} speaker${STATS.speakers === 1 ? '' : 's'}, ${STATS.retakes} repeated takes, ${STATS.fillers} filler words`} and {STATS.pauses} long pauses.
-          <span className="block mt-1.5 text-fog-400">Tell me what to change. I’ll show a plan first, and everything I do lands on the timeline as one run.</span>
-          <AiLine />
+        <div className="rounded-lg border border-ink-700 bg-[linear-gradient(160deg,#122327,#0A1719)] p-4">
+          <p className="font-serif text-[22px] leading-[1.15] text-fog-100">I’ve read the whole recording.</p>
+          <div className="mt-3 flex flex-wrap gap-1.5 font-mono text-[11px]">
+            {(INDEX.source === 'segments' ? [[STATS.lines, 'stretches'], [STATS.pauses, 'long pauses']] : [[STATS.lines, 'lines'], [STATS.speakers, 'speakers'], [STATS.retakes, 'retakes'], [STATS.fillers, 'fillers'], [STATS.pauses, 'pauses']]).map(([n, l]) => (
+              <span key={l} className="rounded border border-ink-600 bg-ink-900/60 px-1.5 py-0.5 text-fog-300"><b className="text-fog-100 font-medium">{n}</b> {l}</span>
+            ))}
+          </div>
+          <p className="mt-3 text-[13px] leading-relaxed text-fog-400">Tell me what to change. I’ll show a plan on the timeline first, and everything I do lands as one run you can undo.</p>
         </div>
         <AnimatePresence initial={false}>
           {chat.map(m => m.role === 'user' ? (
@@ -158,19 +160,22 @@ export default function AgentPanel() {
           ))}
         </AnimatePresence>
       </div>
-      <div className="border-t border-ink-700 p-3">
-        <div className="flex flex-wrap gap-1.5 mb-2.5">
+      <div className="shrink-0 border-t border-ink-700 p-3 bg-ink-900">
+        {!chat.length && <div className="flex gap-1.5 mb-2.5 overflow-x-auto pb-0.5 [scrollbar-width:none]">
           {SUGGESTIONS.map(s => (
             <button key={s} disabled={busy} onClick={() => submit(s)}
-              className="rounded-md border border-ink-600 bg-ink-850 px-2.5 py-1 text-[12px] text-fog-300 hover:border-ink-500 hover:text-fog-100 transition-colors disabled:opacity-40">{s}</button>
+              className="shrink-0 inline-flex items-center gap-1.5 rounded-full border border-ink-600 bg-ink-850 pl-2 pr-2.5 h-7 text-[12px] text-fog-300 hover:border-accent-400/60 hover:text-fog-100 transition-colors disabled:opacity-40"><Sparkle size={11} className="text-accent-400" />{s}</button>
           ))}
-        </div>
-        <div className="flex items-end gap-2 rounded-lg border border-ink-600 bg-ink-850 p-1.5 pl-3 focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-400/20 transition">
-          <textarea value={text} onChange={e => setText(e.target.value)} rows={1} placeholder="Tell the editor what to change"
+        </div>}
+        <div className="rounded-lg border border-ink-600 bg-ink-850 focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-400/20 transition">
+          <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="Describe the edit, e.g. “cut the long pauses and keep it under 3 minutes”"
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(text) } }}
-            className="flex-1 resize-none bg-transparent outline-none py-1.5 text-[14px] placeholder:text-fog-500 max-h-28" style={{ fieldSizing: 'content' } as any} />
-          <button aria-label="Plan edit" disabled={busy || !text.trim()} onClick={() => submit(text)}
-            className="w-8 h-8 rounded-md bg-accent-400 hover:bg-accent-300 text-ink-950 grid place-items-center disabled:opacity-35 transition-colors"><ArrowUp size={16} strokeWidth={2.5} /></button>
+            className="block w-full resize-none bg-transparent outline-none px-3 pt-2.5 text-[14px] leading-relaxed placeholder:text-fog-500 max-h-32 min-h-[52px]" style={{ fieldSizing: 'content' } as any} />
+          <div className="flex items-center justify-between gap-2 px-2 pb-2">
+            <span className="pl-1 text-[11px] text-fog-500"><span className="font-mono">⏎</span> to plan · <span className="font-mono">⇧⏎</span> new line</span>
+            <button aria-label="Plan edit" disabled={busy || !text.trim()} onClick={() => submit(text)}
+              className="inline-flex items-center gap-1.5 h-8 pl-3 pr-2.5 rounded-md bg-accent-400 hover:bg-accent-300 text-ink-950 text-[12.5px] font-semibold disabled:opacity-35 transition-colors">Plan <ArrowUp size={14} strokeWidth={2.5} /></button>
+          </div>
         </div>
       </div>
     </div>

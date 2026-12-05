@@ -5,7 +5,8 @@ import { AlertTriangle, Check, MessageSquare, Pause, Play, Send } from 'lucide-r
 import { toast } from 'sonner'
 import clsx from 'clsx'
 import { Button, Logo } from '../components/ui'
-import { drawCaption, drawScene, SCENE_H, SCENE_W } from '../lib/draw'
+import { drawCaption } from '../lib/draw'
+import { poster } from '../components/editor/Preview'
 import { buildPlan } from '../lib/agent'
 import { initStateNow, seqDur, tlToSrc } from '../lib/timeline'
 import { fmt } from '../lib/format'
@@ -14,20 +15,24 @@ import { apiUrl, req } from '../lib/api'
 function DemoShare({ id }: { id?: string }) {
   const short = useMemo(() => { const p = buildPlan(initStateNow(), new Set(['shorts'])); return p.shorts.find(s => s.id === id) ?? p.shorts[0] }, [id])
   const cv = useRef<HTMLCanvasElement>(null)
+  const video = useRef<HTMLVideoElement>(null)
   const [t, setT] = useState(0); const [playing, setPlaying] = useState(true)
   const [approved, setApproved] = useState(false)
   const [comments, setComments] = useState([{ who: 'Dev', at: 4200, text: 'Love the hook. Could the caption on “mirror” stay a beat longer?' }, { who: 'Maya', at: 18800, text: 'The blanket line is the best bit, keep it.' }])
   const [text, setText] = useState('')
   const dur = seqDur(short.ranges)
   useEffect(() => {
-    const scene = document.createElement('canvas'); scene.width = SCENE_W; scene.height = SCENE_H
+    // the vertical footage loops underneath; the captions follow the Short's own timing
+    const v = video.current!
+    if (playing) v.play().catch(() => {}); else v.pause()
     const c = cv.current!.getContext('2d')!; let raf = 0, last = performance.now(), tt = t
     const loop = (now: number) => {
       if (playing) { tt += now - last; if (tt >= dur) tt = 0; setT(tt) }
       last = now
-      const src = tlToSrc(short.ranges, tt); drawScene(scene.getContext('2d')!, src)
-      const W = cv.current!.width, H = cv.current!.height, cw = SCENE_H * 9 / 16
-      c.drawImage(scene, Math.max(0, Math.min(SCENE_W - cw, 470 - cw / 2)), 0, cw, SCENE_H, 0, 0, W, H)
+      const src = tlToSrc(short.ranges, tt)
+      const W = cv.current!.width, H = cv.current!.height
+      if (v.readyState >= 2 && v.videoWidth) { const s = Math.max(W / v.videoWidth, H / v.videoHeight), sw = W / s, sh = H / s; c.drawImage(v, (v.videoWidth - sw) / 2, (v.videoHeight - sh) / 2, sw, sh, 0, 0, W, H) }
+      else { c.fillStyle = '#071012'; c.fillRect(0, 0, W, H) }
       drawCaption(c, W, H, src, short.ranges, 'bold', true)
       raf = requestAnimationFrame(loop)
     }
@@ -40,6 +45,7 @@ function DemoShare({ id }: { id?: string }) {
         <motion.div initial={{ opacity: 0, y: 30, rotateY: -12 }} animate={{ opacity: 1, y: 0, rotateY: 0 }} transition={{ duration: .8, ease: [.2, .8, .2, 1] }} style={{ transformPerspective: 1000 }}
           className="relative mx-auto w-full max-w-[340px] rounded-[38px] bg-night-900 p-3 shadow-print">
           <div className="relative aspect-[9/16] rounded-[28px] overflow-hidden bg-black" data-cursor={playing ? 'Pause' : 'Play'} onClick={() => setPlaying(p => !p)}>
+            <video ref={video} src={poster('announcer-v').replace(/\.jpg$/, '.mp4')} poster={poster('announcer-v')} muted loop playsInline preload="auto" className="hidden" />
             <canvas ref={cv} width={540} height={960} className="w-full h-full" />
             <AnimatePresence>{!playing && <motion.span initial={{ scale: .6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 1.4, opacity: 0 }} className="absolute inset-0 grid place-items-center"><span className="w-16 h-16 rounded-full bg-white/90 text-ink-900 grid place-items-center"><Play size={26} fill="currentColor" /></span></motion.span>}</AnimatePresence>
             <div className="absolute inset-x-4 bottom-4 h-1 rounded-full bg-white/25 overflow-hidden"><div className="h-full bg-accent-400" style={{ width: `${(t / dur) * 100}%` }} /></div>

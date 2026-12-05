@@ -7,7 +7,7 @@ import { mediaUrl, req, setPendingFile } from '../lib/api'
 import clsx from 'clsx'
 import { Button, Pill, Segmented } from '../components/ui'
 import { AppShell } from '../components/site'
-import { frameCanvas } from '../lib/draw'
+import { poster } from '../components/editor/Preview'
 import { SENTS, SRC_DUR } from '../lib/sample'
 import { fmtShort } from '../lib/format'
 import { useEditor } from '../store/editor'
@@ -23,7 +23,7 @@ export default function Projects() {
   const [view, setView] = useState<'grid' | 'list'>('grid')
   const [filter, setFilter] = useState<'all' | 'ready' | 'indexing' | 'exported'>('all')
   const fileRef = useRef<HTMLInputElement>(null)
-  const thumbs = useMemo(() => [SENTS[4].s + 300, SENTS[16].s + 300, -1, SENTS[24].s + 300, SENTS[11].s + 300].map(s => (s < 0 ? frameCanvas(0, 480, 270, 'light') : frameCanvas(s, 480, 270)).toDataURL('image/jpeg', .85)), [])
+  const thumbs = useMemo(() => ['studio-hd', 'host', 'mic', 'duo', 'console'].map(poster), [])
   const mode = useSession(s => s.mode)
   const [remote, setRemote] = useState<Proj[] | null>(null)
   const load = () => req('GET', '/projects').then(r => setRemote(r.projects.map((p: any): Proj => ({
