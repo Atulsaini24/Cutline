@@ -51,6 +51,15 @@ h1, h2, h3 { letter-spacing: -0.015em; }
 
 .hatch { background: repeating-linear-gradient(135deg, rgba(255,123,61,.6) 0 2px, rgba(255,123,61,.1) 2px 7px); }
 
+/* viewfinder cursor: hide the system pointer only while the custom one is mounted */
+html.has-cursor, html.has-cursor * { cursor: none !important; }
+.cursor-frame i { position: absolute; width: 9px; height: 9px; border-color: #F3EADB; border-style: solid; border-width: 0; transition: border-color .2s, width .25s, height .25s; filter: drop-shadow(0 0 2px rgba(0,0,0,.5)); }
+.cursor-frame i:nth-child(1) { left: 0; top: 0; border-left-width: 1.5px; border-top-width: 1.5px; }
+.cursor-frame i:nth-child(2) { right: 0; top: 0; border-right-width: 1.5px; border-top-width: 1.5px; }
+.cursor-frame i:nth-child(3) { left: 0; bottom: 0; border-left-width: 1.5px; border-bottom-width: 1.5px; }
+.cursor-frame i:nth-child(4) { right: 0; bottom: 0; border-right-width: 1.5px; border-bottom-width: 1.5px; }
+.cursor-frame[data-locked="1"] i { border-color: #FF7B3D; width: 12px; height: 12px; }
+
 /* Lenis smooth scroll */
 html.lenis, html.lenis body { height: auto; }
 .lenis.lenis-smooth { scroll-behavior: auto !important; }

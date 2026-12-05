@@ -7,6 +7,7 @@ import { Button, Kbd } from '../components/ui'
 import { MarketingLayout } from '../components/site'
 import { CountUp, Lines, Reveal, Rule, ease, lockScroll } from '../components/fx/motion'
 import Story, { Clip, media } from './landing/Story'
+import Marquee from './landing/Marquee'
 
 const W = 'max-w-[1240px] mx-auto px-5 md:px-10'
 
@@ -143,7 +144,7 @@ function LiveEditor() {
 
 /* ================= Opening: a film-leader countdown, then the picture cuts in ================= */
 /* the opening waits for the hero shot's poster (and the fonts), never longer than a few seconds */
-const heroReady = () => new Promise<void>(res => { const img = new Image(); img.onload = img.onerror = () => res(); img.src = media('studio.jpg'); setTimeout(res, 4000) })
+const heroReady = () => new Promise<void>(res => { const img = new Image(); img.onload = img.onerror = () => res(); img.src = media('studio-hd.jpg'); setTimeout(res, 4000) })
 let introPlayed = false
 
 function Leader({ n, sweep, pct }: { n: number; sweep: MotionValue<number>; pct: number }) {
@@ -407,6 +408,7 @@ export default function Landing() {
     <MarketingLayout overlay>
       {show && <Opening onReveal={() => setRevealed(true)} onDone={() => { introPlayed = true; setShow(false) }} />}
       <Story revealed={revealed} />
+      <Marquee />
       <SeeIt />
       <Features />
       <Principle />

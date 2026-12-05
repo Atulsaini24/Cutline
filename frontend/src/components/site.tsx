@@ -6,6 +6,7 @@ import { Button, Logo } from './ui'
 import { useSession } from '../lib/session'
 import { req } from '../lib/api'
 import { scrollToId, useSmoothScroll } from './fx/motion'
+import Cursor from './fx/Cursor'
 
 /* ---------------- Marketing nav: sticky, paper-coloured, one hairline once you scroll ---------------- */
 export function MarketingNav() {
@@ -101,7 +102,7 @@ export function MarketingLayout({ children, overlay = false }: { children: React
     if (to) setTimeout(() => scrollToId(to), 600)
     else window.scrollTo(0, 0)
   }, [loc])
-  return (<div className="min-h-full flex flex-col"><MarketingNav /><div className={overlay ? 'flex-1' : 'flex-1 pt-16'}>{children}</div><MarketingFooter /></div>)
+  return (<div className="min-h-full flex flex-col"><Cursor /><MarketingNav /><div className={overlay ? 'flex-1' : 'flex-1 pt-16'}>{children}</div><MarketingFooter /></div>)
 }
 
 /* ---------------- App shell (projects, exports, settings) ---------------- */
