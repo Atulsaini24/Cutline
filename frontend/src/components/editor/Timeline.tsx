@@ -3,11 +3,13 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { AudioLines, Bookmark, Captions as CapIcon, Film, Keyboard, Layers, Magnet, Minus, Plus, RotateCcw, Scissors, Trash2, Wind } from 'lucide-react'
 import clsx from 'clsx'
 import { pendingItems, useEditor, usePlayback } from '../../store/editor'
-import { amp, BROLL, isSample, nearestBoundary, SENTS, sentAt, snippet, speaker, SRC_DUR, WORDS } from '../../lib/sample'
+import { amp, BROLL, INDEX, isSample, nearestBoundary, SENTS, sentAt, snippet, speaker, SRC_DUR, WORDS } from '../../lib/sample'
 import { BROLL_CLIP, DEMO_MAIN, poster } from './Preview'
 import { gapBefore, keptIn, seqDur, srcToTl, tlToSrc, type NewOp } from '../../lib/timeline'
 import { fmt, fmtShort, secs } from '../../lib/format'
 import { IconButton, Kbd } from '../ui'
+import { pacing } from '../../../../shared/pacing'
+import { PaceBand, PaceButton } from './Pace'
 
 const spring = { type: 'spring', stiffness: 420, damping: 40, mass: 0.8 } as const
 const TRACKS = [{ id: 'v2', label: 'B-roll', h: 30, icon: Layers }, { id: 'v1', label: 'Video', h: 56, icon: Film }, { id: 'a1', label: 'Audio', h: 40, icon: AudioLines }, { id: 'c1', label: 'Captions', h: 28, icon: CapIcon }]
@@ -55,6 +57,7 @@ export default function Timeline() {
   const ranges = useEditor(s => s.ranges())
   const { setPlaying, setT, setSkim } = usePlayback.getState()
   const [keys, setKeys] = useState(false)
+  const pace = useMemo(() => pacing(INDEX, ranges), [ranges])
   const isShort = seq !== 'main'
   const scroller = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(800)
@@ -232,7 +235,8 @@ export default function Timeline() {
           <IconButton label="Add marker (M)" disabled={isShort} onClick={addMarker} className="w-7 h-7"><Bookmark size={15} /></IconButton>
           <IconButton label={snap ? 'Snapping on: trims stick to word edges (hold Alt to bypass)' : 'Snapping off'} onClick={() => setSnap(s => !s)} className={clsx('w-7 h-7', snap && 'text-accent-300 bg-accent-400/10')}><Magnet size={15} /></IconButton>
         </div>
-        <span className="hidden md:inline ml-2 text-[12px] text-fog-500 truncate min-w-0">{info}</span>
+        <span className="ml-1.5"><PaceButton pace={pace} ranges={ranges} /></span>
+        <span className="hidden md:inline ml-1 text-[12px] text-fog-500 truncate min-w-0">{info}</span>
         <div className="ml-auto flex items-center gap-1 shrink-0">
           <div className="relative">
             <IconButton label="Keyboard shortcuts" onClick={() => setKeys(o => !o)} className={clsx('w-7 h-7', keys && 'text-fog-100 bg-ink-750')}><Keyboard size={15} /></IconButton>
@@ -241,7 +245,7 @@ export default function Timeline() {
                 <motion.div initial={{ opacity: 0, y: 6, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: .15 }}
                   className="absolute right-0 bottom-9 z-50 w-72 rounded-lg border border-ink-600 bg-ink-800 p-3 shadow-lift text-[12.5px]" onPointerDown={e => e.stopPropagation()}>
                   <div className="eyebrow mb-2">Shortcuts</div>
-                  {[['Play / pause', ['Space']], ['Shuttle', ['J', 'K', 'L']], ['Split', ['S']], ['Mark in / out', ['I', 'O']], ['Marker', ['M']], ['Undo / redo', ['⌘Z', '⇧⌘Z']], ['Find in transcript', ['⌘F']], ['Commands', ['⌘K']]].map(([l, ks]) => (
+                  {[['Play / pause', ['Space']], ['Shuttle', ['J', 'K', 'L']], ['Split', ['S']], ['Mark in / out', ['I', 'O']], ['Marker', ['M']], ['Undo / redo', ['⌘Z', '⇧⌘Z']], ['Find in transcript', ['⌘F']], ['Speak an edit', ['Alt', 'Space']], ['Commands', ['⌘K']]].map(([l, ks]) => (
                     <div key={l as string} className="flex items-center justify-between py-1 text-fog-300"><span>{l as string}</span><span className="flex gap-1">{(ks as string[]).map(x => <Kbd key={x}>{x}</Kbd>)}</span></div>
                   ))}
                   <p className="mt-2 pt-2 border-t border-ink-700 text-[11.5px] text-fog-500 leading-relaxed">Right-click a clip for more. Click an orange (AI) or teal (you) seam to see or restore a cut. Shift-drag the ruler to mark a range.</p>
@@ -265,6 +269,7 @@ export default function Timeline() {
           <div className="relative" style={{ width: innerW, height: RULER + TRACKS.reduce((a, t) => a + t.h, 0) }}>
             <div className="relative border-b border-ink-700 cursor-pointer" style={{ height: RULER }} title="Click to seek. Shift-drag to mark a range.">
               {ticks.map(s => <div key={s} className="absolute top-0 bottom-0 border-l border-ink-600 pl-1 pt-1 font-mono text-[10px] text-fog-500" style={{ left: s * 1000 * k }}>{fmtShort(s * 1000)}</div>)}
+              <PaceBand pace={pace} k={k} />
               {!isShort && tl.markers.map(m => keptIn(ranges, m.at) && (
                 <motion.button key={m.id} data-marker={m.at} initial={{ y: -10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} title={`${m.label} at ${fmt(srcToTl(ranges, m.at))}`}
                   className="absolute top-0 z-10 -ml-[6px] w-3 h-4 bg-lilac-400" style={{ left: srcToTl(ranges, m.at) * k, clipPath: 'polygon(0 0,100% 0,100% 70%,50% 100%,0 70%)' }} />

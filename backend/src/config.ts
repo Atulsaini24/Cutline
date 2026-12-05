@@ -22,10 +22,10 @@ export type SttId = 'groq' | 'local' | 'custom' | 'none'
 const LLM_PRESETS: Record<Exclude<LlmId, 'none'>, { label: string; baseUrl: string; model: string; keyVar: string; contextWords: number }> = {
   // Gemini's OpenAI-compatible endpoint. Free tier has a very large context window, so whole
   // transcripts fit. Get a key at https://aistudio.google.com/apikey
-  gemini: { label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash', keyVar: 'GEMINI_API_KEY', contextWords: 60000 },
+  gemini: { label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-flash-lite-latest', keyVar: 'GEMINI_API_KEY', contextWords: 60000 },
   // Very fast; the free tier limits tokens per minute, so long transcripts are trimmed.
   // Get a key at https://console.groq.com/keys
-  groq: { label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile', keyVar: 'GROQ_API_KEY', contextWords: 5000 },
+  groq: { label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keyVar: 'GROQ_API_KEY', contextWords: 5000 },
   // Models whose name ends in ":free" cost nothing. https://openrouter.ai/keys
   openrouter: { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'meta-llama/llama-3.3-70b-instruct:free', keyVar: 'OPENROUTER_API_KEY', contextWords: 20000 },
   // Fully offline. Install https://ollama.com then `ollama pull qwen2.5:7b`.
@@ -92,6 +92,12 @@ export const config = {
   partSize: 8 * 1024 * 1024,
   maxUpload: num('MAX_UPLOAD_GB', 20) * 1024 ** 3,
 }
+
+export type LlmProvider = typeof config.llm
+/** Other free providers with a key in .env, tried in order when the main one is busy or down. */
+export const llmBackups: LlmProvider[] = (['gemini', 'groq', 'openrouter'] as const)
+  .filter(id => id !== config.llm.id && env(LLM_PRESETS[id].keyVar) && env('LLM_FALLBACK') !== 'off')
+  .map(id => { const pr = LLM_PRESETS[id]; return { ...config.llm, id, label: pr.label, baseUrl: pr.baseUrl, apiKey: env(pr.keyVar), model: pr.model, contextWords: pr.contextWords, timeoutMs: 60_000 } })
 
 /** Short ids the frontend switches on; details for the Settings page. */
 export const providers = (): { transcribe: SttId; agent: LlmId } => ({ transcribe: config.stt.id, agent: config.llm.id })

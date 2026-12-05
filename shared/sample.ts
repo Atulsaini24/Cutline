@@ -1,7 +1,8 @@
 // The built-in demo episode, as an indexing worker would return it.
 import type { RawIndex } from './types'
+import { VOICE } from './sample-voice'
 
-const SCRIPT: ['M' | 'D', string, number, ('preroll' | 'retake')?][] = [
+export const SCRIPT: ['M' | 'D', string, number, ('preroll' | 'retake')?][] = [
   ['M', 'Okay, is it, is it recording? Yeah, the red light’s on.', 2600, 'preroll'],
   ['M', 'Alright, um, let’s just start.', 2200, 'preroll'],
   ['M', 'Welcome back to Small Room Sound, I’m Maya.', 1900],
@@ -38,21 +39,25 @@ const SCRIPT: ['M' | 'D', string, number, ('preroll' | 'retake')?][] = [
 ]
 export const sampleHash = (n: number) => { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x) }
 
+/** The demo episode. Word timings come from its real voice track (demo-voice.m4a) when they match the script. */
 export function buildSampleRaw(): RawIndex {
   const words: RawIndex['words'] = []; const starts: number[] = []; const tags: Record<number, 'preroll' | 'retake'> = {}
   let t = 0
+  const voiced = VOICE.words.length === SCRIPT.reduce((a, l) => a + l[1].split(' ').length, 0)
   SCRIPT.forEach(([spk, text, gap, tag], si) => {
     t += gap; starts.push(words.length); if (tag) tags[si] = tag
     const toks = text.split(' ')
     toks.forEach((tok, ti) => {
       const clean = tok.replace(/[^A-Za-z’'-]/g, '')
       const d = Math.round(170 + clean.length * 55 + sampleHash(si * 31 + ti) * 90)
+      if (voiced) { const [s, e] = VOICE.words[words.length]; words.push({ text: tok, s, e, spk }); t = e; return }
       words.push({ text: tok, s: t, e: t + d, spk }); t += d
       if (/,$/.test(tok)) t += 240; else if (/[.?!]$/.test(tok) && ti < toks.length - 1) t += 380; else t += 60
     })
   })
   return {
-    id: 'sample', duration: t + 1600, source: 'sample', words, sentenceStarts: starts, tags,
+    id: 'sample', duration: voiced ? VOICE.duration : t + 1600, source: 'sample', words, sentenceStarts: starts, tags,
+    peaks: voiced ? VOICE.peaks : undefined, engine: voiced ? 'Whisper word timings' : undefined,
     speakers: [{ id: 'M', name: 'Maya', color: '#F2B05E' }, { id: 'D', name: 'Dev', color: '#5FBFB1' }],
     frames: [{ t: 30000, text: 'Two people at a desk, moving blankets on the wall, soft key light.' }],
     shortsHints: [
@@ -62,3 +67,17 @@ export function buildSampleRaw(): RawIndex {
     ],
   }
 }
+
+/** Stock B-roll every project can use. desc is what the AI reads when it picks a cutaway. */
+export const BROLL_LIBRARY = [
+  { id: 'blankets', name: 'Treated room, soft light', desc: 'two hosts at a desk in a sound-treated room with moving blankets on the wall', dur: 4000 },
+  { id: 'mic', name: 'Mic close-up', desc: 'close-up of a broadcast microphone', dur: 3500 },
+  { id: 'light', name: 'Host in headphones', desc: 'a host in headphones under soft light, talking', dur: 4500 },
+  { id: 'mat', name: 'Mixing console', desc: 'hands on a mixing console / audio interface faders', dur: 3000 },
+]
+
+/** Built-in background music: original loops composed by backend/src/dev/make-music.ts. */
+export const MUSIC_LIBRARY = [
+  { id: 'lofi', name: 'Warm lo-fi', desc: 'relaxed lo-fi: electric piano chords, soft drums, 80 bpm. Good for chatty, friendly or how-to talk' },
+  { id: 'ambient', name: 'Calm ambient', desc: 'slow airy pads with a soft pulse. Good for calm, thoughtful or serious talk' },
+] as const

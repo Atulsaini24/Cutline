@@ -1,7 +1,7 @@
 // The media index the editor is working on. Arrays are mutated in place by loadIndex(), so every
 // module that imported WORDS/SENTS sees the current project. Starts with the built-in sample episode.
 import { buildIndex } from '../../../shared/analysis'
-import { buildSampleRaw, sampleHash } from '../../../shared/sample'
+import { BROLL_LIBRARY, buildSampleRaw, sampleHash } from '../../../shared/sample'
 import type { MediaIndex, RawIndex, Sentence, Word } from '../../../shared/types'
 export type { Word, Sentence } from '../../../shared/types'
 export type SpeakerId = string
@@ -31,12 +31,7 @@ export const isSample = () => INDEX?.source === 'sample'
 export const speaker = (id: string) => SPEAKERS[id] ?? { name: id, color: '#B3AA9A' }
 
 export interface BrollAsset { id: string; name: string; dur: number }
-export const BROLL: BrollAsset[] = [
-  { id: 'blankets', name: 'Treated room, soft light', dur: 4000 },
-  { id: 'mic', name: 'Mic close-up', dur: 3500 },
-  { id: 'light', name: 'Host in headphones', dur: 4500 },
-  { id: 'mat', name: 'Mixing console', dur: 3000 },
-]
+export const BROLL: BrollAsset[] = BROLL_LIBRARY
 
 export function wordIdxAt(ms: number) {
   let lo = 0, hi = WORDS.length - 1, ans = -1

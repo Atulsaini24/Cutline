@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowUp, Check, Eye, EyeOff, PenLine, Play, ShieldCheck, Sparkle, Undo2 } from 'lucide-react'
+import { ArrowUp, Bookmark, Captions, Check, Copy, Eye, EyeOff, Film, Hash, MapPin, Mic, Music, PenLine, Play, Send, ShieldCheck, Sparkle, Undo2, Volume2, VolumeX } from 'lucide-react'
+import { toast } from 'sonner'
 import clsx from 'clsx'
 import { runStatus, useEditor, usePlayback, type ChatMsg } from '../../store/editor'
 import { srcToTl } from '../../lib/timeline'
-import { snippet } from '../../lib/sample'
-import { SUGGESTIONS } from '../../lib/agent'
+import { BROLL, snippet } from '../../lib/sample'
+import { MUSIC_LIBRARY } from '../../../../shared/sample'
+import { SUGGESTIONS, type Plan, type PublishKit } from '../../lib/agent'
+import { MicButton, speak, useVoice, VoiceOverlay } from './Voice'
 import { INDEX, STATS } from '../../lib/sample'
 import { ChevronRight } from 'lucide-react'
-import { fmtShort, secs } from '../../lib/format'
+import { fmt, fmtShort, secs } from '../../lib/format'
 import { Button } from '../ui'
 import { AGENT_LABEL, useSession } from '../../lib/session'
 import { Info } from 'lucide-react'
@@ -32,6 +35,82 @@ function Steps({ steps }: { steps: string[] }) {
   )
 }
 
+const copy = (text: string, what: string) => { navigator.clipboard?.writeText(text).then(() => toast.success(`Copied ${what}`), () => toast.error('Copy failed')) }
+/** mm:ss on the edited timeline, the way YouTube wants chapter times. */
+const ytTime = (ms: number) => { const s = Math.floor(ms / 1000); const h = Math.floor(s / 3600); const m = Math.floor(s / 60) % 60; const ss = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}` }
+
+function Answer({ p }: { p: Plan }) {
+  const jumpTo = useEditor(s => s.jumpTo)
+  return <>
+    {p.answer && <p className="text-[13.5px] leading-relaxed text-fog-200 whitespace-pre-line">{p.answer}</p>}
+    {!!p.moments?.length && (
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
+        {p.moments.map(mo => (
+          <button key={mo.at} onClick={() => jumpTo(mo.at)} title="Play from here"
+            className="inline-flex items-center gap-1.5 max-w-full rounded-full border border-ink-600 bg-ink-850 pl-1.5 pr-2.5 h-7 text-[12px] text-fog-200 hover:border-accent-400/60 hover:text-fog-100 transition-colors">
+            <span className="w-5 h-5 rounded-full bg-accent-400/15 text-accent-300 grid place-items-center shrink-0"><MapPin size={11} /></span>
+            <span className="font-mono text-[11px] text-fog-400">{ytTime(mo.at)}</span><span className="truncate">{mo.label}</span>
+          </button>
+        ))}
+      </div>
+    )}
+  </>
+}
+
+function PublishCard({ kit }: { kit: PublishKit }) {
+  const { tl, addChapters } = useEditor()
+  const [pick, setPick] = useState(0)
+  // chapter times follow the current edit; YouTube needs the first one at 0:00
+  const chapters = kit.chapters.map((c, i) => ({ ...c, t: i === 0 ? 0 : srcToTl(tl.v1, c.at) })).filter((c, i, a) => !i || c.t - a[i - 1].t >= 10000)
+  const chText = chapters.map(c => `${ytTime(c.t)} ${c.label}`).join('\n')
+  const all = [kit.titles[pick], '', kit.description, '', chapters.length >= 3 ? chText : '', '', kit.hashtags.join(' ')].filter((x, i, a) => x || (a[i - 1] && i < a.length - 1)).join('\n').trim()
+  return (
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="mt-2.5 rounded-lg border border-ink-700 bg-[linear-gradient(160deg,#122327,#0A1719)] p-3.5">
+      <div className="flex items-center gap-2"><span className="w-6 h-6 rounded-md bg-jade-500/15 text-jade-400 grid place-items-center"><Send size={12} /></span><h4 className="text-[14px] font-semibold">Ready to post</h4>
+        <button onClick={() => copy(all, 'everything')} className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-accent-400 text-ink-950 text-[12px] font-semibold hover:bg-accent-300"><Copy size={12} />Copy all</button></div>
+      {kit.titles.length > 0 && <div className="mt-3">
+        <p className="eyebrow text-fog-500 mb-1.5">Title</p>
+        <div className="grid gap-1">{kit.titles.map((t, i) => (
+          <button key={t} onClick={() => setPick(i)} className={clsx('text-left rounded-md px-2.5 py-1.5 text-[13px] border transition-colors', pick === i ? 'border-accent-400/60 bg-accent-400/10 text-fog-100' : 'border-ink-700 text-fog-300 hover:border-ink-600')}>{t}</button>
+        ))}</div>
+      </div>}
+      {kit.description && <div className="mt-3">
+        <div className="flex items-center justify-between mb-1.5"><p className="eyebrow text-fog-500">Description</p><button onClick={() => copy(kit.description, 'the description')} className="text-fog-500 hover:text-fog-100" aria-label="Copy description"><Copy size={12} /></button></div>
+        <p className="text-[12.5px] leading-relaxed text-fog-300">{kit.description}</p>
+      </div>}
+      {chapters.length > 0 && <div className="mt-3">
+        <div className="flex items-center justify-between mb-1.5"><p className="eyebrow text-fog-500">Chapters <span className="normal-case tracking-normal text-fog-600">· times match your current edit</span></p>
+          <span className="flex gap-2"><button onClick={() => addChapters(kit.chapters)} className="text-[11.5px] text-accent-300 hover:text-accent-200">Add to timeline</button><button onClick={() => copy(chText, 'chapters')} className="text-fog-500 hover:text-fog-100" aria-label="Copy chapters"><Copy size={12} /></button></span></div>
+        <div className="grid gap-0.5 font-mono text-[12px]">{chapters.map(c => <div key={c.at} className="flex gap-3 text-fog-300"><span className="text-accent-300 w-10">{ytTime(c.t)}</span><span className="font-sans truncate">{c.label}</span></div>)}</div>
+      </div>}
+      {kit.hashtags.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{kit.hashtags.map(h => <span key={h} className="inline-flex items-center rounded bg-ink-900/70 px-1.5 py-0.5 text-[11.5px] text-sky-400"><Hash size={10} className="mr-0.5" />{h.replace('#', '')}</span>)}</div>}
+    </motion.div>
+  )
+}
+
+function Extras({ p }: { p: Plan }) {
+  const x = p.extras; if (!x) return null
+  const jumpTo = useEditor(s => s.jumpTo)
+  const rows: { icon: JSX.Element; text: string; at?: number }[] = []
+  if (x.captions) rows.push({ icon: <Captions size={13} />, text: x.captions.on === false ? 'Turn captions off' : `${x.captions.on ? 'Turn captions on' : 'Captions'}${x.captions.style ? `, ${x.captions.style} style` : ''}` })
+  if (x.audio?.studio !== undefined) rows.push({ icon: <Sparkle size={13} />, text: x.audio.studio ? 'Studio sound on: cleaner, fuller, even voice' : 'Studio sound off' })
+  if (x.audio?.music !== undefined) rows.push({ icon: <Music size={13} />, text: x.audio.music ? `Music: ${MUSIC_LIBRARY.find(m => m.id === x.audio!.music)?.name ?? x.audio.music}, dips under speech` : 'Remove the music' })
+  if (x.audio?.musicVol !== undefined) rows.push({ icon: <Music size={13} />, text: `Music level ${Math.round(x.audio.musicVol * 100)}%` })
+  x.broll?.forEach(b => rows.push({ icon: <Film size={13} />, text: `${BROLL.find(a => a.id === b.asset)?.name ?? b.asset}: ${b.reason}`, at: b.at }))
+  x.chapters?.forEach(c => rows.push({ icon: <Bookmark size={13} />, text: `Chapter: ${c.label}`, at: c.at }))
+  return (
+    <div className="mt-2 grid gap-0.5">
+      {rows.map((r, i) => (
+        <motion.button key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: .15 + i * .05 }} onClick={() => r.at !== undefined && jumpTo(r.at)}
+          className="flex items-center gap-2.5 rounded-md px-2 py-1.5 bg-ink-850/70 text-[12.5px] text-left text-fog-200 hover:bg-ink-750">
+          <span className="text-sky-400 shrink-0">{r.icon}</span><span className="flex-1 min-w-0 truncate">{r.text}</span>{r.at !== undefined && <span className="font-mono text-[11px] text-fog-500">{ytTime(r.at)}</span>}
+        </motion.button>
+      ))}
+    </div>
+  )
+}
+const extraCount = (p: Plan) => (p.extras?.captions ? (p.extras.captions.on !== undefined ? 1 : 0) + (p.extras.captions.style ? 1 : 0) : 0) + (p.extras?.broll?.length ?? 0) + (p.extras?.chapters?.length ?? 0) + (p.extras?.audio ? 1 : 0)
+
 function PlanCard({ m }: { m: ChatMsg }) {
   const { log, cursor, reverted, applyPlan, discardPlan, togglePreview, revertRun, hlRun, setHlRun, setSeq, togglePlanItem, tl } = useEditor()
   const [open, setOpen] = useState<string | null>(null)
@@ -39,7 +118,8 @@ function PlanCard({ m }: { m: ChatMsg }) {
   const p = m.plan!
   const status = m.kind === 'run' ? runStatus(log, cursor, reverted, m.runId!) : null
   const onCount = p.items.filter(x => x.on !== false).length
-  const edits = onCount + (p.shorts.length ? 1 : 0)
+  const edits = onCount + (p.shorts.length ? 1 : 0) + extraCount(p)
+  const checks = p.total + (p.shorts.length ? 1 : 0) + extraCount(p)
   const tone = m.kind === 'plan' ? 'border-l-accent-400' : status === 'applied' ? 'border-l-jade-400' : 'border-l-ink-600'
   const title = m.kind === 'plan' ? 'Proposed edit' : m.kind === 'discarded' ? 'Plan discarded' : `Run ${m.runN} ${status}`
   return (
@@ -47,9 +127,10 @@ function PlanCard({ m }: { m: ChatMsg }) {
       className={clsx('rounded-lg border border-ink-700 border-l-[3px] bg-ink-850 p-3.5 mt-1', tone, m.kind === 'discarded' && 'opacity-60')}>
       <div className="flex items-center justify-between gap-2">
         <h4 className="text-[14px] font-semibold">{title}{m.provider && m.kind === 'plan' && <span title={m.provider === 'rules' || m.provider === 'demo' ? 'Made by the built-in rule planner' : `Planned by ${AGENT_LABEL[m.provider] ?? m.provider}`} className={clsx('ml-2 align-middle rounded px-1.5 py-px text-[10.5px] font-medium', m.provider === 'rules' || m.provider === 'demo' ? 'bg-ink-700 text-fog-300' : 'bg-accent-500/15 text-accent-300')}>{AGENT_LABEL[m.provider] ?? m.provider}</span>}</h4>
-        {m.kind === 'plan' && <span className="text-[12px] text-accent-300 font-semibold">−{secs(p.items.filter(x => x.on !== false).reduce((a, x) => a + x.e - x.s, 0))}</span>}
+        {m.kind === 'plan' && p.total > 0 && <span className="text-[12px] text-accent-300 font-semibold">−{secs(p.items.filter(x => x.on !== false).reduce((a, x) => a + x.e - x.s, 0))}</span>}
       </div>
       <p className="mt-1.5 text-[13px] leading-relaxed text-fog-300">{p.summary}</p>
+      {(p.answer || p.moments?.length) && <div className="mt-2"><Answer p={p} /></div>}
       {p.note && m.kind === 'plan' && <div className="mt-2 flex gap-2 rounded-lg bg-ink-850/80 px-2.5 py-2 text-[12px] leading-relaxed text-fog-400"><Info size={14} className="shrink-0 mt-px text-sky-400" /><span>{p.note}</span></div>}
       {p.groups.length > 0 && (
         <div className="mt-3 grid gap-1">
@@ -90,10 +171,12 @@ function PlanCard({ m }: { m: ChatMsg }) {
           ))}
         </div>
       )}
+      <Extras p={p} />
+      {p.publish && <PublishCard kit={p.publish} />}
       {m.kind === 'plan' && <>
         <div className="mt-3 flex gap-2 text-[12px] text-fog-400">
           <ShieldCheck size={15} className="text-jade-400 shrink-0 mt-px" />
-          <span>{p.total + (p.shorts.length ? 1 : 0)} of {p.total + (p.shorts.length ? 1 : 0)} edits pass checks against the current timeline.{p.adjusted ? ` ${p.adjusted} proposal${p.adjusted > 1 ? 's were' : ' was'} repaired after failing a check.` : ''} Open a group to untick cuts you want to keep.</span>
+          <span>{checks} of {checks} edits pass checks against the current timeline.{p.adjusted ? ` ${p.adjusted} proposal${p.adjusted > 1 ? 's were' : ' was'} repaired after failing a check.` : ''} {p.total > 0 ? ' Open a group to untick cuts you want to keep.' : ''}</span>
         </div>
         <div className="mt-3 flex items-center gap-2 flex-wrap">
           <Button size="sm" variant="agent" onClick={() => applyPlan(m.id)}>Apply {edits} edits</Button>
@@ -115,18 +198,37 @@ function PlanCard({ m }: { m: ChatMsg }) {
 }
 
 function AiChip() {
-  const { ai, mode } = useSession()
-  const label = mode === 'online' && ai?.agent.configured ? ai.agent.label : 'Built-in planner'
-  const tip = mode !== 'online' ? 'Demo mode: the built-in planner runs in your browser.' : ai?.agent.configured ? `Planning with ${ai.agent.label}${ai.agent.model ? ` (${ai.agent.model})` : ''}. Every edit is still checked before it reaches the timeline.` : 'Using the built-in planner. Connect a free AI in Settings to handle any instruction.'
-  return <a href="#/settings" title={tip} className="inline-flex items-center gap-1.5 h-6 px-2 rounded-full border border-ink-700 bg-ink-850 text-[11px] text-fog-400 hover:text-fog-100 hover:border-ink-600 transition-colors"><span className="w-1.5 h-1.5 rounded-full bg-jade-400" />{label}</a>
+  const { ai, mode, serverUp } = useSession()
+  const real = serverUp && ai?.agent.configured
+  const label = real ? ai!.agent.label : 'Built-in planner'
+  const tip = real ? `Planning with ${ai!.agent.label}${ai!.agent.model ? ` (${ai!.agent.model})` : ''}${mode !== 'online' ? ', on the demo episode' : ''}. Every edit is still checked before it reaches the timeline.` : serverUp ? 'Using the built-in planner. Connect a free AI in Settings to handle any instruction.' : 'The server isn’t running, so the built-in planner runs in your browser.'
+  return <a href="#/settings" title={tip} className="inline-flex items-center gap-1.5 h-6 px-2 rounded-full border border-ink-700 bg-ink-850 text-[11px] text-fog-400 hover:text-fog-100 hover:border-ink-600 transition-colors"><span className={clsx('w-1.5 h-1.5 rounded-full', real ? 'bg-jade-400' : 'bg-fog-500')} />{label}</a>
 }
+
+const AI_SUGGESTIONS = ['What would you cut?', 'Remove the ums and false starts', 'Make three Shorts', 'Clean up the audio and add chill music', 'Add B-roll and bold captions', 'Get it ready for YouTube']
+const READ_KEY = 'cutline-read-aloud'
 
 export default function AgentPanel() {
   const { chat, busy, send } = useEditor()
+  const smart = useSession(s => s.serverUp && !!s.ai?.agent.configured)
   const [text, setText] = useState('')
+  const [readAloud, setReadAloud] = useState(() => localStorage.getItem(READ_KEY) !== 'off')
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight, behavior: 'smooth' }) }, [chat])
-  const submit = (t: string) => { if (!t.trim() || busy) return; send(t); setText('') }
+  const submit = (t: string, voice = false) => { if (!t.trim() || busy) return; send(t, { voice }); setText('') }
+  const voice = useVoice(t => submit(t, true), 'Maya, Dev, Shorts, B-roll, captions')
+  // after a spoken request, read the reply aloud
+  const lastSpoken = useRef<string | null>(null)
+  useEffect(() => {
+    const last = chat[chat.length - 1], ask = chat[chat.length - 2]
+    if (!readAloud || !last || last.role !== 'agent' || !ask?.voice || last.kind === 'working' || lastSpoken.current === last.id) return
+    lastSpoken.current = last.id
+    speak(last.plan ? (last.plan.answer ?? last.plan.summary) : last.text ?? '')
+  }, [chat, readAloud])
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.altKey && e.code === 'Space') { e.preventDefault(); voice.start() } }
+    addEventListener('keydown', k); return () => removeEventListener('keydown', k)
+  }, [voice.start])
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -135,7 +237,11 @@ export default function AgentPanel() {
         <AnimatePresence mode="wait">
           <motion.span key={String(busy)} initial={{ opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="eyebrow text-fog-300">{busy ? 'Planning your edit…' : 'Edit with AI'}</motion.span>
         </AnimatePresence>
-        <span className="ml-auto"><AiChip /></span>
+        <span className="ml-auto flex items-center gap-1.5">
+          {voice.supported && <button onClick={() => { const v = !readAloud; setReadAloud(v); localStorage.setItem(READ_KEY, v ? 'on' : 'off'); if (!v) speechSynthesis?.cancel() }} aria-pressed={readAloud}
+            title={readAloud ? 'Replies to spoken requests are read aloud' : 'Replies are not read aloud'} className="w-6 h-6 grid place-items-center rounded-md text-fog-500 hover:text-fog-100">{readAloud ? <Volume2 size={13} /> : <VolumeX size={13} />}</button>}
+          <AiChip />
+        </span>
       </div>
       <div ref={list} className="flex-1 min-h-0 overflow-y-auto px-4 py-4 grid content-start gap-4">
         <div className="rounded-lg border border-ink-700 bg-[linear-gradient(160deg,#122327,#0A1719)] p-4">
@@ -145,16 +251,18 @@ export default function AgentPanel() {
               <span key={l} className="rounded border border-ink-600 bg-ink-900/60 px-1.5 py-0.5 text-fog-300"><b className="text-fog-100 font-medium">{n}</b> {l}</span>
             ))}
           </div>
-          <p className="mt-3 text-[13px] leading-relaxed text-fog-400">Tell me what to change. I’ll show a plan on the timeline first, and everything I do lands as one run you can undo.</p>
+          <p className="mt-3 text-[13px] leading-relaxed text-fog-400">{smart ? 'Ask me anything about it, or tell me what to change: cuts, Shorts, captions, B-roll, chapters, or a title and description for posting.' : 'Tell me what to change.'} I’ll show a plan first, and everything I do lands as one run you can undo.</p>
+          {voice.supported && <p className="mt-2 flex items-center gap-1.5 text-[12px] text-fog-500"><Mic size={12} className="text-coral-500" />Or just say it: tap the mic<span className="max-md:hidden">, or press <kbd className="font-mono text-fog-300">Alt</kbd>+<kbd className="font-mono text-fog-300">Space</kbd></span>.</p>}
         </div>
         <AnimatePresence initial={false}>
           {chat.map(m => m.role === 'user' ? (
             <motion.div key={m.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .2, ease }}
-              className="justify-self-end max-w-[88%] rounded-lg rounded-br-sm bg-ink-750 border border-ink-600 text-fog-100 px-3 py-2 text-[13.5px]">{m.text}</motion.div>
+              className="justify-self-end max-w-[88%] rounded-lg rounded-br-sm bg-ink-750 border border-ink-600 text-fog-100 px-3 py-2 text-[13.5px]">{m.voice && <Mic size={11} className="inline mr-1.5 -mt-0.5 text-coral-500" aria-label="Spoken" />}{m.text}</motion.div>
           ) : (
             <motion.div key={m.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .2, ease }}>
               {m.kind === 'text' && <p className="text-[13.5px] leading-relaxed text-fog-200">{m.text}</p>}
               {m.kind === 'working' && <Steps steps={m.steps ?? []} />}
+              {m.kind === 'answer' && m.plan && <><Answer p={m.plan} />{!m.plan.answer && !m.plan.moments?.length && <p className="text-[13.5px] leading-relaxed text-fog-200">{m.plan.summary}</p>}{m.plan.publish && <PublishCard kit={m.plan.publish} />}</>}
               {(m.kind === 'plan' || m.kind === 'run' || m.kind === 'discarded') && <PlanCard m={m} />}
             </motion.div>
           ))}
@@ -162,19 +270,23 @@ export default function AgentPanel() {
       </div>
       <div className="shrink-0 border-t border-ink-700 p-3 bg-ink-900">
         {!chat.length && <div className="flex gap-1.5 mb-2.5 overflow-x-auto pb-0.5 [scrollbar-width:none]">
-          {SUGGESTIONS.map(s => (
+          {(smart ? AI_SUGGESTIONS : SUGGESTIONS).map(s => (
             <button key={s} disabled={busy} onClick={() => submit(s)}
               className="shrink-0 inline-flex items-center gap-1.5 rounded-full border border-ink-600 bg-ink-850 pl-2 pr-2.5 h-7 text-[12px] text-fog-300 hover:border-accent-400/60 hover:text-fog-100 transition-colors disabled:opacity-40"><Sparkle size={11} className="text-accent-400" />{s}</button>
           ))}
         </div>}
-        <div className="rounded-lg border border-ink-600 bg-ink-850 focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-400/20 transition">
-          <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder="Describe the edit, e.g. “cut the long pauses and keep it under 3 minutes”"
+        <div className="relative rounded-lg border border-ink-600 bg-ink-850 focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-400/20 transition">
+          <VoiceOverlay voice={voice} />
+          <textarea value={text} onChange={e => setText(e.target.value)} rows={2} placeholder={smart ? 'Ask or describe the edit, e.g. “where do they talk about the mic?”' : 'Describe the edit, e.g. “cut the long pauses and keep it under 3 minutes”'}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(text) } }}
             className="block w-full resize-none bg-transparent outline-none px-3 pt-2.5 text-[14px] leading-relaxed placeholder:text-fog-500 max-h-32 min-h-[52px]" style={{ fieldSizing: 'content' } as any} />
           <div className="flex items-center justify-between gap-2 px-2 pb-2">
             <span className="pl-1 text-[11px] text-fog-500"><span className="font-mono">⏎</span> to plan · <span className="font-mono">⇧⏎</span> new line</span>
+            <span className="flex items-center gap-1.5">
+            <MicButton voice={voice} disabled={busy} />
             <button aria-label="Plan edit" disabled={busy || !text.trim()} onClick={() => submit(text)}
-              className="inline-flex items-center gap-1.5 h-8 pl-3 pr-2.5 rounded-md bg-accent-400 hover:bg-accent-300 text-ink-950 text-[12.5px] font-semibold disabled:opacity-35 transition-colors">Plan <ArrowUp size={14} strokeWidth={2.5} /></button>
+              className="inline-flex items-center gap-1.5 h-8 pl-3 pr-2.5 rounded-md bg-accent-400 hover:bg-accent-300 text-ink-950 text-[12.5px] font-semibold disabled:opacity-35 transition-colors">{smart ? 'Send' : 'Plan'} <ArrowUp size={14} strokeWidth={2.5} /></button>
+            </span>
           </div>
         </div>
       </div>

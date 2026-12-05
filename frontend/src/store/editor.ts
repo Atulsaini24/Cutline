@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { toast } from 'sonner'
-import { buildPlan, intentIsEmpty, parseIntent, RULES_HELP, type Plan } from '../lib/agent'
+import { buildPlan, intentIsEmpty, parseIntent, planHasEdits, RULES_HELP, type Plan } from '../lib/agent'
 import { replayNow, seqDur, srcToTl, tlToSrc, keptIn, type NewOp, type OpRecord, type Range, type TimelineState } from '../lib/timeline'
 import { loadIndex, SAMPLE_RAW, snippet, WORDS } from '../lib/sample'
 import { clone, fmt } from '../lib/format'
@@ -8,7 +8,9 @@ import { ApiError, clientId, onEvent, req, subscribe } from '../lib/api'
 import { useSession } from '../lib/session'
 
 export interface ChatMsg {
-  id: string; role: 'user' | 'agent'; kind?: 'text' | 'working' | 'plan' | 'run' | 'discarded'
+  id: string; role: 'user' | 'agent'; kind?: 'text' | 'working' | 'plan' | 'run' | 'discarded' | 'answer'
+  /** true when the message came from the microphone */
+  voice?: boolean
   text?: string; steps?: string[]; plan?: Plan; preview?: boolean; runId?: string; runN?: number; provider?: string
 }
 export interface Snapshot { name: string; v: number; state: TimelineState; at: number }
@@ -43,7 +45,9 @@ interface EditorStore extends Persisted {
   setTitle: (t: string) => void
   setMarks: (m: Partial<{ in: number | null; out: number | null }>) => void
   cutTimelineRange: (a: number, b: number, label: string) => void
-  send: (text: string) => void
+  send: (text: string, opts?: { voice?: boolean }) => void
+  jumpTo: (src: number) => void
+  addChapters: (chapters: { at: number; label: string }[]) => void
   applyPlan: (msgId: string) => void
   discardPlan: (msgId: string) => void
   togglePreview: (msgId: string) => void
@@ -54,7 +58,7 @@ interface EditorStore extends Persisted {
   reset: (title?: string) => void
 }
 
-const DEMO_KEY = 'cutline-editor-v3'
+const DEMO_KEY = 'cutline-editor-v4' // v4: the demo episode got a real voice track with new word timings
 const DEFAULT_TITLE = 'Episode 14, home studio on a budget'
 const chatKey = (pid: string | null) => `cutline-chat:${pid ?? 'demo'}`
 const uid = () => Math.random().toString(36).slice(2, 9)
@@ -195,38 +199,60 @@ export const useEditor = create<EditorStore>((set, get) => {
       if (ops.length) get().commit(ops)
     },
 
-    send: (raw) => {
+    send: (raw, opts = {}) => {
       const text = raw.trim(); const s = get(); if (!text || s.busy) return
+      // the conversation so far, so "do the same for the ending" or "undo that" make sense to the AI
+      const history = s.chat.flatMap((m): { role: 'user' | 'agent'; text: string }[] => {
+        if (m.role === 'user') return [{ role: 'user' as const, text: m.text ?? '' }]
+        const t = m.plan ? [m.plan.answer, m.plan.summary].filter(Boolean).join(' ') : m.text
+        return t && m.kind !== 'working' ? [{ role: 'agent' as const, text: t + (m.kind === 'discarded' ? ' (the creator discarded this plan)' : m.kind === 'run' ? ' (applied)' : '') }] : []
+      }).slice(-12)
       let chat = s.chat.map(m => m.kind === 'plan' ? { ...m, kind: 'discarded' as const } : m)
-      chat = [...chat, { id: uid(), role: 'user', text }]
+      chat = [...chat, { id: uid(), role: 'user', text, voice: opts.voice }]
       const id = uid()
       chat.push({ id, role: 'agent', kind: 'working', steps: [] })
       set({ chat, busy: true }); persist()
       const finish = (plan: Plan, provider?: string) => {
         set({ busy: false })
-        if (!plan.total && !plan.shorts.length) updateMsg(id, { kind: 'text', text: plan.summary.includes(RULES_HELP.slice(0, 40)) ? plan.summary : [plan.note, 'Nothing left to change for that request: those parts of the timeline are already clean.'].filter(Boolean).join(' ') })
-        else {
+        if (planHasEdits(plan)) {
           updateMsg(id, { kind: 'plan', plan, preview: true, provider })
           // "Always show a plan first" switched off in Settings: apply straight away (still one undoable run)
           if (useSession.getState().user?.settings?.planFirst === false) setTimeout(() => get().applyPlan(id), 400)
-        }
+        } else if (plan.answer || plan.moments?.length || plan.publish) updateMsg(id, { kind: 'answer', plan, provider })
+        else updateMsg(id, { kind: 'text', text: plan.summary.includes(RULES_HELP.slice(0, 40)) ? plan.summary : [plan.note, 'Nothing left to change for that request: those parts of the timeline are already clean.'].filter(Boolean).join(' ') })
       }
-      const addStep = (step: string) => { const m = get().chat.find(x => x.id === id); if (m && m.kind === 'working') updateMsg(id, { steps: [...(m.steps ?? []), step] }) }
+      const fail = (e: unknown) => { set({ busy: false }); updateMsg(id, { kind: 'text', text: `I couldn’t plan that: ${(e as Error).message}` }) }
+      const addStep = (step: string) => { const m = get().chat.find(x => x.id === id); if (m && m.kind === 'working' && !(m.steps ?? []).includes(step)) updateMsg(id, { steps: [...(m.steps ?? []), step] }) }
       if (s.projectId) {
         const off = onEvent(m => { if (m.type === 'agent.step' && m.requestId === id) addStep(m.step) })
-        req('POST', `/projects/${s.projectId}/agent`, { instruction: text, requestId: id })
-          .then(r => finish(r.plan, r.provider))
-          .catch(e => { set({ busy: false }); updateMsg(id, { kind: 'text', text: `I couldn’t plan that: ${(e as Error).message}` }) })
-          .finally(off)
+        req('POST', `/projects/${s.projectId}/agent`, { instruction: text, requestId: id, history })
+          .then(r => finish(r.plan, r.provider)).catch(fail).finally(off)
         return
       }
-      const intent = parseIntent(text)
-      if (intentIsEmpty(intent)) { set({ busy: false }); updateMsg(id, { kind: 'text', text: RULES_HELP }); return }
       const st = useSession.getState().user?.settings ?? {}
-      const steps = ['Reading the transcript, shots and speakers', 'Planning the edit', 'Writing timeline edits', 'Checking each edit against the current timeline']
-      let k = 0
-      const tick = () => { addStep(steps[k++]); if (k < steps.length) setTimeout(tick, 380 + Math.random() * 320); else setTimeout(() => finish(buildPlan(get().tl, intent, { aggressiveness: st.aggressiveness, keepJokes: st.keepJokes }), 'demo'), 420) }
-      setTimeout(tick, 200)
+      const prefs = { aggressiveness: st.aggressiveness, keepJokes: st.keepJokes }
+      const local = () => {
+        const intent = parseIntent(text)
+        if (intentIsEmpty(intent)) { set({ busy: false }); updateMsg(id, { kind: 'text', text: RULES_HELP }); return }
+        addStep('Checking each edit against the current timeline')
+        setTimeout(() => finish(buildPlan(get().tl, intent, prefs), 'demo'), 300)
+      }
+      // the demo uses the real AI on the server when one is running; the rule planner in the browser otherwise
+      if (!useSession.getState().serverUp) { addStep('Reading the transcript, shots and speakers'); setTimeout(local, 500); return }
+      const steps = ['Reading the transcript, shots and speakers', 'Thinking about your request', 'Writing timeline edits']
+      let k = 0; let done = false
+      const tick = () => { if (done || k >= steps.length) return; addStep(steps[k++]); setTimeout(tick, 700 + Math.random() * 500) }
+      tick()
+      req('POST', '/demo/agent', { instruction: text, history, state: get().tl, prefs })
+        .then(r => { done = true; addStep('Checking each edit against the current timeline'); setTimeout(() => finish(r.plan, r.provider), 250) })
+        .catch((e: ApiError) => { done = true; if (e.status === 429) fail(e); else local() })
+    },
+    jumpTo: (src) => { set({ seq: 'main' }); const p = usePlayback.getState(); p.setT(Math.max(0, srcToTl(get().tl.v1, src) - 600)); p.setPlaying(true) },
+    addChapters: (chapters) => {
+      const have = get().tl.markers
+      const ops: NewOp[] = chapters.filter(c => !have.some(m => Math.abs(m.at - c.at) < 1000)).map((c, i) => ({ type: 'addMarker', author: 'agent', label: `Chapter “${c.label}”`, p: { id: 'ch' + uid() + i, at: c.at, label: c.label } }))
+      if (!ops.length) { toast('Those chapters are already on the timeline'); return }
+      get().commit(ops, { silent: true }); toast.success(`Added ${ops.length} chapter markers`, { action: { label: 'Undo', onClick: () => get().undo() } })
     },
     applyPlan: (msgId) => {
       const s = get(); const m = s.chat.find(x => x.id === msgId); if (!m?.plan) return
@@ -234,6 +260,12 @@ export const useEditor = create<EditorStore>((set, get) => {
       const items = m.plan.items.filter(x => x.on !== false)
       const ops: NewOp[] = items.map(x => ({ type: 'cut', author: 'agent', runId, label: `${x.group}: “${snippet(x.s, x.e)}”`, p: { s: x.s, e: x.e } }))
       if (m.plan.shorts.length) ops.push({ type: 'addShorts', author: 'agent', runId, label: `Created ${m.plan.shorts.length} Shorts`, p: { shorts: m.plan.shorts } })
+      const x = m.plan.extras ?? {}
+      if (x.captions?.on !== undefined) ops.push({ type: 'captionsOn', author: 'agent', runId, label: x.captions.on ? 'Captions on' : 'Captions off', p: { on: x.captions.on } })
+      if (x.captions?.style) ops.push({ type: 'captionStyle', author: 'agent', runId, label: `Caption style: ${x.captions.style}`, p: { style: x.captions.style } })
+      x.broll?.forEach((b, i) => ops.push({ type: 'addBroll', author: 'agent', runId, label: `B-roll: ${b.reason}`, p: { id: `b${runN}x${i}${uid()}`, asset: b.asset, anchor: b.at, dur: b.dur } }))
+      if (x.audio) ops.push({ type: 'setAudio', author: 'agent', runId, label: [x.audio.studio !== undefined && (x.audio.studio ? 'Studio sound on' : 'Studio sound off'), x.audio.music !== undefined && (x.audio.music ? `Music: ${x.audio.music}` : 'Music removed'), x.audio.musicVol !== undefined && `Music level ${Math.round(x.audio.musicVol * 100)}%`].filter(Boolean).join(', '), p: x.audio })
+      x.chapters?.forEach((c, i) => ops.push({ type: 'addMarker', author: 'agent', runId, label: `Chapter “${c.label}”`, p: { id: `ch${runN}x${i}${uid()}`, at: c.at, label: c.label } }))
       if (!ops.length) { toast('Nothing selected to apply'); return }
       set({ runN, chat: s.chat.map(x => x.id === msgId ? { ...x, kind: 'run', runId, runN } : x) })
       get().commit(ops, { silent: true })

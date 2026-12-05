@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useEditor, usePlayback } from '../../store/editor'
 import { drawCaption } from '../../lib/draw'
-import { isSample, sentAt, speaker } from '../../lib/sample'
+import { amp, INDEX, isSample, sentAt, speaker, wordAt } from '../../lib/sample'
+import { route, setStudio, stopAll, syncMusic } from '../../lib/audio'
 import { srcToTl, tlToSrc } from '../../lib/timeline'
 import { mediaUrl } from '../../lib/api'
 
@@ -11,6 +12,8 @@ const base = (((import.meta as any).env?.BASE_URL as string) ?? '/') + 'media/'
 export const DEMO_MAIN = 'studio-hd'
 export const BROLL_CLIP: Record<string, string> = { blankets: 'duo', mic: 'mic', light: 'host', mat: 'console' }
 export const poster = (clip: string) => `${base}${clip}.jpg`
+/** The demo episode's real voice track (Maya and Dev), timed word by word against the transcript. */
+export const DEMO_VOICE = `${base}demo-voice.m4a`
 // where each speaker sits in the wide shot, for reframing Shorts to 9:16
 const SPK_X: Record<string, number> = { M: 0.86, D: 0.2 }
 
@@ -59,6 +62,9 @@ export default function Preview() {
     const ctx = cv.getContext('2d')!
     const demo = isSample() || !proxy
     const main = proxy ? clip(mediaUrl(proxy)) : clip(DEMO_MAIN)
+    // the demo's picture loops silently; its sound is a separate voice track that follows the edit exactly
+    const voice = demo && !proxy ? clip(DEMO_VOICE) : null
+    if (voice) { voice.muted = false; voice.loop = false }
     const seeks = new WeakMap<HTMLVideoElement, number>()
     // keep a video at a time (ms); while playing let it run and only correct real drift
     const sync = (v: HTMLVideoElement, ms: number, playing: boolean, rate: number, loopLen: boolean) => {
@@ -76,19 +82,27 @@ export default function Preview() {
     let painted = false
     const draw = (pb: { t: number; playing: boolean; rate: number; skim: number | null }) => {
       const st = useEditor.getState(); const r = st.ranges(); const W = cv.width, H = cv.height
-      if (!r.length) { ctx.fillStyle = '#030809'; ctx.fillRect(0, 0, W, H); main.pause(); return }
+      if (!r.length) { ctx.fillStyle = '#030809'; ctx.fillRect(0, 0, W, H); main.pause(); voice?.pause(); return }
       const live = pb.playing && pb.skim === null
       const t = pb.skim !== null && !pb.playing ? pb.skim : pb.t
       const src = tlToSrc(r, t)
       let br: { asset: string; at: number } | null = null
       if (!vertical) for (const b of st.tl.broll) { const a = srcToTl(r, b.anchor); if (t >= a && t < a + b.dur) br = { asset: b.asset, at: t - a } }
       const s = sentAt(src)
+      if (voice) sync(voice, src, live, pb.rate, false)
+      // sound: the program audio goes through Studio sound once playback has started (a click allows audio),
+      // and the music bed ducks while anyone is speaking
+      const mix = st.tl.audio
+      if (live) route(voice ?? main)
+      setStudio(!!mix?.studio)
+      const speaking = INDEX.source === 'segments' ? amp(src) > 0.3 : !!(wordAt(src) || wordAt(src + 150))
+      syncMusic(mix?.music ?? null, t, live, speaking, mix?.musicVol ?? 0.5, pb.rate)
       if (br) {
         const bv = clip(BROLL_CLIP[br.asset] ?? 'mic'); sync(bv, br.at, live, pb.rate, true); main.pause()
         painted = bv.readyState >= 2 && cover(ctx, bv, W, H)
         if (!painted) { ctx.fillStyle = '#071012'; ctx.fillRect(0, 0, W, H) }
       } else {
-        pool.current.forEach(v => { if (v !== main && !v.paused) v.pause() })
+        pool.current.forEach(v => { if (v !== main && v !== voice && !v.paused) v.pause() })
         main.muted = demo
         sync(main, src, live, pb.rate, demo)
         const cx = vertical ? (demo ? SPK_X[s.spk] ?? .5 : .5) : .5
@@ -110,7 +124,7 @@ export default function Preview() {
     return () => { unsub(); cancelAnimationFrame(raf) }
   }, [box, vertical, tl, seq, proxy])
 
-  useEffect(() => () => { pool.current.forEach(v => { v.pause(); v.removeAttribute('src'); v.load() }); pool.current.clear() }, [])
+  useEffect(() => () => { stopAll(); pool.current.forEach(v => { v.pause(); v.removeAttribute('src'); v.load() }); pool.current.clear() }, [])
   const sp = speaker(spk)
   return (
     <div ref={stage} className="relative flex-1 min-h-0 grid place-items-center">

@@ -98,7 +98,17 @@ if (mock) {
 /* ---------- render options, cancel, review links ---------- */
 const rid2 = (await call('POST', `/projects/${proj.id}/renders`, { targets: ['main'], resolution: '720', cleanAudio: true })).j.renders[0].id
 const r2 = await until('render 2', async () => { const l = (await call('GET', '/renders')).j.renders.find((x: any) => x.id === rid2); if (l?.status === 'failed') throw new Error(l.error); return l?.status === 'ready' ? l : null })
-if (!/Audio cleaned/.test(r2.note ?? '') || r2.options.resolution !== '720') throw new Error('render options not applied: ' + JSON.stringify(r2)); ok(`render options applied: 720p cap, ${r2.note}`)
+if (!/Studio sound/.test(r2.note ?? '') || r2.options.resolution !== '720') throw new Error('render options not applied: ' + JSON.stringify(r2)); ok(`render options applied: 720p cap, ${r2.note}`)
+// music bed: set it on the timeline (an undoable op), render, and check the mix landed and the length held
+const headNow = (await call('GET', `/projects/${proj.id}`)).j.project.head
+const mus = await call('POST', `/projects/${proj.id}/ops`, { baseHead: headNow, ops: [{ type: 'setAudio', author: 'user', label: 'Music: Warm lo-fi', p: { music: 'lofi', musicVol: 0.5 } }] })
+if (mus.status !== 200) throw new Error('setAudio rejected ' + JSON.stringify(mus.j))
+const badMus = await call('POST', `/projects/${proj.id}/ops`, { baseHead: mus.j.head, ops: [{ type: 'setAudio', author: 'user', label: 'x', p: { music: 'no-such-track' } }] })
+if (badMus.status !== 422) throw new Error('unknown music accepted')
+const rm = (await call('POST', `/projects/${proj.id}/renders`, { targets: ['main'] })).j
+const r4 = await until('music render', async () => { const l = (await call('GET', '/renders')).j.renders.find((x: any) => x.id === rm.renders[0].id); if (l?.status === 'failed') throw new Error(l.error); return l?.status === 'ready' ? l : null })
+if (!/Music bed/.test(r4.note ?? '') || Math.abs(r4.duration - rm.expected[0]) > 400) throw new Error('music render wrong: ' + JSON.stringify(r4))
+ok(`music bed mixed under the voice (${r4.note}); length ${r4.duration} ms vs ${rm.expected[0]} ms`)
 const rid3 = (await call('POST', `/projects/${proj.id}/renders`, { targets: ['main'] })).j.renders[0].id
 await call('POST', `/renders/${rid3}/cancel`)
 await until('cancel', async () => (await call('GET', '/renders')).j.renders.find((x: any) => x.id === rid3)?.status === 'canceled' || null, 30000); ok('render cancelled')

@@ -128,11 +128,21 @@ async function transcribeLocal(audioFile: string, silences: Range[], durationMs:
 }
 
 /* ---------------- entry point ---------------- */
+/** Whisper invents text over music, tones or silence ("Thank you.", "Thanks for watching!") with
+ *  impossible timings. Drop words that last longer than any real word, and transcripts that are only
+ *  one of those stock phrases. */
+const STOCK = /^(thank you|thanks|thanks for watching|you|bye|okay|subtitles by.*)[.!]?$/i
+export function realWords(words: Words): Words {
+  const kept = words.filter(w => w.e - w.s <= 4000)
+  const text = kept.map(w => w.text).join(' ').trim()
+  return kept.length <= 4 && STOCK.test(text) ? [] : kept
+}
+
 export async function transcribe(audioFile: string, workDir: string, durationMs: number, silences: Range[], onProgress: (p: number) => void): Promise<TranscriptResult> {
   const notes: string[] = []
   if (config.stt.id === 'groq' || config.stt.id === 'custom') {
     try {
-      const words = await transcribeCloud(audioFile, workDir, onProgress)
+      const words = realWords(await transcribeCloud(audioFile, workDir, onProgress))
       if (words.length) return { words, source: 'whisper', engine: config.stt.id === 'groq' ? `Groq ${config.stt.model}` : config.stt.model }
       notes.push('The transcription service found no speech.')
     } catch (e) {
@@ -143,7 +153,7 @@ export async function transcribe(audioFile: string, workDir: string, durationMs:
   if (config.stt.id !== 'none' && await localWhisperAvailable()) {
     try {
       onProgress(0)
-      const words = await transcribeLocal(audioFile, silences, durationMs, onProgress)
+      const words = realWords(await transcribeLocal(audioFile, silences, durationMs, onProgress))
       if (words.length) return { words, source: 'whisper', engine: `local ${config.stt.localModel}`, note: notes.join(' ') || undefined }
       notes.push('Local Whisper found no speech.')
     } catch (e) {
@@ -170,4 +180,23 @@ export function speechSegments(silences: { s: number; e: number }[], durationMs:
   for (const si of silences) { if (si.s - cur > 300) push(cur, si.s); cur = si.e }
   if (durationMs - cur > 300) push(cur, durationMs)
   return out
+}
+
+/** A short spoken edit command from the browser's microphone, to plain text. Cloud providers only:
+ *  without one the browser's own speech recognition is used instead. */
+export async function transcribeCommand(audio: Buffer, mime: string, hint = ''): Promise<string> {
+  if (config.stt.id !== 'groq' && config.stt.id !== 'custom') throw new Error('no-cloud-stt')
+  const ext = /ogg/.test(mime) ? 'ogg' : /mp4|m4a|aac/.test(mime) ? 'm4a' : /wav/.test(mime) ? 'wav' : 'webm'
+  const form = new FormData()
+  form.append('file', new Blob([audio], { type: mime || 'audio/webm' }), `command.${ext}`)
+  form.append('model', config.stt.model)
+  form.append('response_format', 'json')
+  form.append('temperature', '0')
+  if (config.stt.language) form.append('language', config.stt.language)
+  // the vocabulary of an edit command helps Whisper with short, clipped phrases
+  form.append('prompt', `Video editing command. Cut, trim, remove the filler words, make three Shorts, captions, B-roll, chapters. ${hint}`.slice(0, 800))
+  const res = await fetch(config.stt.baseUrl.replace(/\/+$/, '') + '/audio/transcriptions', { method: 'POST', headers: config.stt.apiKey ? { Authorization: `Bearer ${config.stt.apiKey}` } : {}, body: form })
+  if (!res.ok) throw new Error(res.status === 429 ? 'The free transcription limit was reached. Wait a minute, or type the instruction.' : `Transcription failed (${res.status}).`)
+  const j = await res.json() as { text?: string }
+  return String(j.text ?? '').trim()
 }

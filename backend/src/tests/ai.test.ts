@@ -44,3 +44,11 @@ test('speech windows end in silences and skip silent stretches', () => {
   assert.ok(w.every(x => x.e - x.s <= 28000))
   assert.ok(!w.some(x => x.s >= 41000 && x.e <= 69000))      // the long silence is skipped
 })
+
+test('transcripts: Whisper hallucinations over non-speech are dropped, real speech is kept', async () => {
+  const { realWords } = await import('../ai/transcribe')
+  assert.deepEqual(realWords([{ text: 'Thank', s: 0, e: 6260 }, { text: 'you.', s: 6260, e: 21800 }]), [])
+  assert.deepEqual(realWords([{ text: 'Thank', s: 0, e: 300 }, { text: 'you.', s: 300, e: 600 }]), [])
+  const real = [{ text: 'Thank', s: 0, e: 300 }, { text: 'you', s: 300, e: 500 }, { text: 'for', s: 500, e: 650 }, { text: 'coming', s: 650, e: 900 }, { text: 'in.', s: 900, e: 1200 }]
+  assert.equal(realWords(real).length, 5)
+})

@@ -1,12 +1,31 @@
 // Rule-based edit planner. Used directly when no LLM is configured (or when a free tier runs out),
 // and as the deterministic engine behind the LLM agent's "remove fillers / pauses / retakes" switches.
 import type { MediaIndex, Range } from './types'
-import { keptPieces, seqDur, type Short, type TimelineState } from './timeline'
+import { keptPieces, seqDur, type CaptionStyle, type Short, type TimelineState } from './timeline'
 
 export type Task = 'open' | 'clean' | 'shorts' | 'pauses' | 'fillers' | 'retakes'
 export interface PlanItem { group: string; s: number; e: number; reason: string; on?: boolean }
 export interface PlanGroup { name: string; items: PlanItem[]; ms: number }
-export interface Plan { summary: string; groups: PlanGroup[]; shorts: Short[]; items: PlanItem[]; total: number; ms: number; adjusted: number; source: 'rules' | 'llm'; note?: string }
+/** Edits beyond cuts that a plan can carry. Every time is a source-time in ms. */
+export interface PlanExtras {
+  captions?: { on?: boolean; style?: CaptionStyle }
+  broll?: { asset: string; at: number; dur: number; reason: string }[]
+  chapters?: { at: number; label: string }[]
+  audio?: { studio?: boolean; music?: string | null; musicVol?: number }
+}
+/** Everything needed to publish: title ideas, a description, chapters and hashtags. */
+export interface PublishKit { titles: string[]; description: string; chapters: { at: number; label: string }[]; hashtags: string[] }
+export interface Plan {
+  summary: string; groups: PlanGroup[]; shorts: Short[]; items: PlanItem[]; total: number; ms: number; adjusted: number; source: 'rules' | 'llm'; note?: string
+  /** A direct answer when the creator asked a question rather than for an edit. */
+  answer?: string
+  /** Moments the creator asked to find; source-time ms. */
+  moments?: { at: number; label: string }[]
+  extras?: PlanExtras
+  publish?: PublishKit
+}
+/** True when applying the plan would change the timeline. */
+export const planHasEdits = (p: Plan) => !!(p.total || p.shorts.length || p.extras?.captions || p.extras?.broll?.length || p.extras?.chapters?.length || p.extras?.audio)
 /** Creator preferences from Settings. */
 export interface Prefs { aggressiveness?: number; keepJokes?: boolean }
 /** What a plain-English instruction asks for, as far as rules can tell. */

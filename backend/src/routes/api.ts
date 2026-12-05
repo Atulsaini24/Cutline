@@ -11,12 +11,13 @@ import { assembleParts, dirs, ensure } from '../storage'
 import { cancelWhere, enqueue, publicJob, type JobRow } from '../jobs/queue'
 import { DEFAULT_RENDER_OPTIONS, publicRender, update as updateRender, type RenderOptions, type RenderRow } from '../jobs/render'
 import { commitOps, loadOps, OpError } from '../ops'
-import { planEdit } from '../ai/agent'
+import { planEdit, type Turn } from '../ai/agent'
 import { pingLlm } from '../ai/llm'
-import { localWhisperAvailable } from '../ai/transcribe'
+import { localWhisperAvailable, transcribeCommand } from '../ai/transcribe'
 import { MEDIA_EXT, rateLimit, userKey } from '../security'
 import { buildIndex } from '../../../shared/analysis'
-import { replay, seqDur, type NewOp } from '../../../shared/timeline'
+import { initState, replay, seqDur, validateOp, type NewOp, type TimelineState } from '../../../shared/timeline'
+import { buildSampleRaw } from '../../../shared/sample'
 import type { RawIndex } from '../../../shared/types'
 
 export const api = Router()
@@ -247,13 +248,42 @@ api.post('/projects/:id/snapshots', requireUser, wrap(async (req, res) => {
 }))
 
 /* ---------- agent ---------- */
+const historySchema = z.array(z.object({ role: z.enum(['user', 'agent']), text: z.string().max(4000) })).max(30).optional() as z.ZodType<Turn[] | undefined>
+const prefsSchema = z.object({ aggressiveness: z.number().min(0).max(100).optional(), keepJokes: z.boolean().optional() }).optional()
+
+// The demo episode with the real AI, no account needed. The browser sends its demo timeline; it is
+// checked like a snapshot before the agent reads it. Rate-limited per visitor.
+const DEMO_RAW = buildSampleRaw(); const DEMO_IX = buildIndex(DEMO_RAW)
+api.post('/demo/agent', rateLimit('demo AI', 25, 15 * 60_000), wrap(async (req, res) => {
+  const b = z.object({ instruction: z.string().trim().min(1).max(1000), history: historySchema, state: z.any().optional(), prefs: prefsSchema }).parse(req.body)
+  const base = initState(DEMO_RAW.duration)
+  let st: TimelineState = base
+  const s = b.state
+  if (s && typeof s === 'object' && !validateOp(base, { type: 'setState', author: 'user', label: 'demo', p: { state: s } })) {
+    const list = <T,>(x: unknown, n: number) => (Array.isArray(x) ? x.slice(0, n) as T[] : [])
+    st = { ...base, v1: list(s.v1, 2000), removed: list(s.removed, 2000), broll: list(s.broll, 100), shorts: list(s.shorts, 50), markers: list(s.markers, 100),
+      cap: { on: s.cap?.on !== false, style: ['clean', 'bold', 'boxed'].includes(s.cap?.style) ? s.cap.style : 'clean', edits: {} } }
+    if (s.audio && typeof s.audio === 'object' && !validateOp(base, { type: 'setAudio', author: 'user', label: 'demo', p: s.audio })) st.audio = { ...base.audio, ...s.audio }
+  }
+  const steps: string[] = []; const t0 = Date.now()
+  const out = await planEdit(DEMO_IX, st, [], b.instruction, b.prefs ?? {}, step => steps.push(step), b.history)
+  res.json({ plan: out.plan, steps, ms: Date.now() - t0, provider: out.provider, model: out.model })
+}))
+
+// A spoken instruction from the microphone, to text. Works signed in or in the demo.
+api.post('/voice', rateLimit('voice command', 40, 15 * 60_000), express.raw({ type: () => true, limit: 12 * 1024 ** 2 }), wrap(async (req, res) => {
+  const buf = req.body as Buffer
+  if (!Buffer.isBuffer(buf) || buf.length < 800) throw new OpError(400, 'That recording was too short. Hold the mic button while you speak.')
+  try { res.json({ text: await transcribeCommand(buf, String(req.headers['content-type'] ?? 'audio/webm'), String(req.query.hint ?? '').slice(0, 300)) }) }
+  catch (e) { const m = (e as Error).message; if (m === 'no-cloud-stt') throw new OpError(501, 'No cloud transcription is configured.'); throw new OpError(502, m) }
+}))
 api.post('/projects/:id/agent', requireUser, rateLimit('AI', 30, 60 * 60_000, userKey), wrap(async (req, res) => {
-  const p = await own(req); const b = z.object({ instruction: z.string().trim().min(1).max(2000), requestId: z.string().max(40).optional() }).parse(req.body)
+  const p = await own(req); const b = z.object({ instruction: z.string().trim().min(1).max(2000), requestId: z.string().max(40).optional(), history: historySchema }).parse(req.body)
   const raw = json<RawIndex | null>(p.index_json, null); if (!raw) throw new OpError(409, 'This project is still being indexed.')
   const ix = buildIndex(raw); const ops = (await loadOps(p.id)).slice(0, p.head); const { state } = replay(ops, ops.length, p.duration)
   const s = req.user.settings as any
   const t0 = Date.now()
-  const out = await planEdit(ix, state, ops, b.instruction, { aggressiveness: s.aggressiveness, keepJokes: s.keepJokes }, step => emit(p.id, { type: 'agent.step', requestId: b.requestId, step }))
+  const out = await planEdit(ix, state, ops, b.instruction, { aggressiveness: s.aggressiveness, keepJokes: s.keepJokes }, step => emit(p.id, { type: 'agent.step', requestId: b.requestId, step }), b.history)
   const ms = Date.now() - t0
   await db.prepare('INSERT INTO agent_runs (id, user_id, project_id, provider, model, instruction, input_tokens, output_tokens, ms, ok, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(id('ar_'), req.user.id, p.id, out.provider, out.model, b.instruction.slice(0, 500), out.usage?.input ?? 0, out.usage?.output ?? 0, ms, out.error ? 0 : 1, out.error ?? null, now())

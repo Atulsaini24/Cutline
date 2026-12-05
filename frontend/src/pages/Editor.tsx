@@ -56,7 +56,7 @@ export default function Editor() {
   const nav = useNavigate()
   const { id } = useParams()
   const { title, setTitle, cursor, log, undo, redo, tl, seq, setSeq, hlRun, setHlRun, send, status, loadError, syncing, projectId } = useEditor()
-  const mode = useSession(s => s.mode)
+  const mode = useSession(s => s.mode); const serverUp = useSession(s => s.serverUp)
   useEffect(() => {
     usePlayback.getState().setT(0)
     if (id) useEditor.getState().openRemote(id); else useEditor.getState().openDemo()
@@ -126,7 +126,7 @@ export default function Editor() {
     { id: 'media', label: 'Media', icon: <Clapperboard size={18} /> },
     { id: 'hist', label: 'History', icon: <History size={18} />, badge: log.length },
   ]
-  const saveState = projectId ? (syncing ? <><Loader2 size={12} className="animate-spin" />Saving</> : <><Check size={12} className="text-jade-400" />Saved</>) : <><CloudOff size={12} />{mode === 'online' ? 'Demo · saved in this browser' : 'Demo · offline'}</>
+  const saveState = projectId ? (syncing ? <><Loader2 size={12} className="animate-spin" />Saving</> : <><Check size={12} className="text-jade-400" />Saved</>) : <><CloudOff size={12} />{mode === 'online' || serverUp ? 'Demo · saved in this browser' : 'Demo · offline'}</>
 
   return (
     <div className="h-full flex flex-col bg-ink-950 overflow-hidden max-lg:overflow-y-auto max-lg:h-auto max-lg:min-h-full">

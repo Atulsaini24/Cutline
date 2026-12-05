@@ -7,16 +7,19 @@
 import { config } from '../config'
 import { chatJSON, LlmError } from './llm'
 import {
-  buildPlan, fillerRanges, finalizeItems, GROUP_ORDER, intentIsEmpty, makeShort, parseIntent, parseTime, pauseRanges, retakeRanges, RULES_HELP, strength,
-  type Plan, type PlanItem, type Prefs,
+  buildPlan, fillerRanges, finalizeItems, GROUP_ORDER, intentIsEmpty, makeShort, parseIntent, parseTime, pauseRanges, planHasEdits, retakeRanges, RULES_HELP, strength,
+  type Plan, type PlanExtras, type PlanItem, type Prefs, type PublishKit,
 } from '../../../shared/planner'
+import { BROLL_LIBRARY, MUSIC_LIBRARY } from '../../../shared/sample'
 import { applyOp, validateOp, type OpRecord, type TimelineState, type Short } from '../../../shared/timeline'
 import type { MediaIndex, Range } from '../../../shared/types'
 
+export interface Turn { role: 'user' | 'agent'; text: string }
 export interface AgentResult { plan: Plan; provider: string; model: string | null; usage: { input: number; output: number } | null; llmMs: number; error?: string }
 
 const fmt = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${Math.floor(ms / 100) % 10}`
 const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '')
+const seqLen = (st: TimelineState) => st.v1.reduce((a, iv) => a + iv.e - iv.s, 0)
 const LLM_GROUPS = ['Pre-roll chatter', 'Earlier takes', 'Off-topic', 'Requested cuts', 'Other']
 
 /** Compact, numbered transcript. Already-cut words become ✂ so the model doesn't propose them again. */
@@ -42,36 +45,52 @@ export function transcriptForModel(ix: MediaIndex, st: TimelineState, budgetWord
 
 function systemPrompt(prefs: Prefs) {
   const k = strength(prefs)
-  return `You are a careful assistant video editor. You never touch the video. You read a numbered transcript and propose edits as JSON, and a program checks every edit before the creator sees it.
+  return `You are Cutline, a friendly, sharp assistant video editor working beside a creator. You never touch the video yourself. You read a numbered transcript and reply with JSON; a program checks every edit before the creator sees it, and nothing changes until they press Apply.
 
 Transcript format: "S12 [1:02.3] Name: words". "(pause 1.4s)" lines show silence. ✂ marks words that are already cut. {earlier take of S13} marks a false start that is repeated next. {before the intro} marks chatter before the real start.
 
-Reply with ONE JSON object and nothing else, in this shape:
+Reply with ONE JSON object and nothing else, in this shape (leave out or empty anything the instruction doesn't need):
 {
-  "summary": "One or two plain sentences to the creator, starting with I'll",
+  "summary": "One or two plain, warm sentences to the creator about what you'll do, starting with I'll",
+  "answer": null,
+  "moments": [ { "sentence": 9, "label": "where Dev explains flat walls" } ],
   "removeFillers": false,
   "removeRetakes": false,
   "shortenPausesOver": null,
   "cutSentences": [ { "from": 3, "to": 4, "group": "Off-topic", "reason": "short reason" } ],
   "cutPhrases": [ { "sentence": 12, "text": "exact words copied from S12", "group": "Other", "reason": "short reason" } ],
   "cutRanges": [ { "from": "1:20", "to": "1:45", "reason": "only when the creator gives times" } ],
-  "shorts": [ { "from": 30, "to": 38, "title": "catchy title", "hook": "the opening line", "score": 85 } ]
+  "shorts": [ { "from": 30, "to": 38, "title": "catchy title", "hook": "the opening line", "score": 85 } ],
+  "captions": null,
+  "broll": [ { "sentence": 16, "asset": "mic", "reason": "they start talking about the mic" } ],
+  "chapters": [ { "sentence": 0, "title": "Intro" } ],
+  "audio": null,
+  "publish": null
 }
 Field meanings:
+- answer: when the creator asks a question (what is this about, how long, who says, what should I cut, give me feedback), answer it here in a few helpful sentences, quoting the transcript, and propose no edits unless they also asked for one.
+- moments: when they ask to find or jump to something ("where do we talk about X"), list the matching sentences.
 - removeFillers: true removes every um, uh and "you know" (code finds them precisely).
 - removeRetakes: true removes every sentence marked {earlier take of ...}.
 - shortenPausesOver: a number of seconds (for example 1.5) to shorten every longer pause, or null.
 - "group" is one of: ${LLM_GROUPS.join(', ')}.
+- captions: {"on": true or false, "style": "clean" | "bold" | "boxed"} to switch captions or change their look; null to leave them.
+- broll: cutaway shots laid over a sentence, only from the B-roll library listed in the message, only where the shot matches what is being said.
+- audio: {"studio": true or false, "music": "lofi" | "ambient" | null, "musicVol": 0 to 1} to clean up the sound (Studio sound removes hiss and rumble, adds presence, evens levels) or to add, change or remove background music from the music library in the message. Music always dips under speech by itself. Leave out keys you don't change; null for no change.
+- chapters: chapter markers to add to the timeline, each starting on the sentence that opens the section. The first chapter starts at S0.
+- publish: when asked for titles, a description, chapters for YouTube, hashtags or "get it ready to post": {"titles": [three title ideas], "description": "a 2 to 4 sentence description in the creator's voice", "chapters": [{"sentence": 0, "title": "Intro"}], "hashtags": ["#tag"]}.
 Rules:
 - Use cutSentences for whole sentences and cutPhrases for part of one sentence. Copy phrase text exactly; never paraphrase.
-- Do only what the instruction asks. Use the switches instead of listing fillers or pauses one by one.
+- Do only what the instruction asks. Leave captions, broll, chapters, audio and publish out unless the creator asks for them (or for something like "make it ready to post"). Use the switches instead of listing fillers or pauses one by one.
+- When you write to the creator (summary, answer, labels, reasons), never mention sentence numbers like S15: quote the words or give the time instead, like "at 1:03".
+- Earlier turns of the conversation are given for context: "undo that" or "do the same for the ending" refer to them.
 - Never cut words marked ✂ again. Keep the meaning intact.${prefs.keepJokes ? ' Keep jokes, laughter and asides that land.' : ''}
 - Cutting strength is ${k.label}: when asked to tighten or clean up, shorten pauses over ${(k.pause / 1000).toFixed(1)}s.
 - A Short is a self-contained 20 to 60 second stretch of consecutive sentences that opens on a strong line. Score it 0 to 100.
-- If the instruction can't be done with cuts and Shorts, return empty lists and explain why in the summary.`
+- If something can't be done with these tools (for example colour grading or changing what someone said), say so kindly in the summary and suggest the closest thing you can do.`
 }
 
-interface Proposal { summary?: string; removeFillers?: boolean; removeRetakes?: boolean; shortenPausesOver?: number | null; cutSentences?: any[]; cutPhrases?: any[]; cutRanges?: any[]; shorts?: any[] }
+interface Proposal { audio?: any; summary?: string; answer?: string | null; moments?: any[]; removeFillers?: boolean; removeRetakes?: boolean; shortenPausesOver?: number | null; cutSentences?: any[]; cutPhrases?: any[]; cutRanges?: any[]; shorts?: any[]; captions?: any; broll?: any[]; chapters?: any[]; publish?: any }
 const arr = (x: unknown) => (Array.isArray(x) ? x : [])
 
 function sentenceSpan(ix: MediaIndex, a: number, b: number): Range {
@@ -142,6 +161,51 @@ export function toPlan(ix: MediaIndex, st: TimelineState, log: OpRecord[], input
   const groups = GROUP_ORDER.map(g => ({ name: g, items: items.filter(x => x.group === g) })).filter(g => g.items.length).map(g => ({ ...g, ms: g.items.reduce((a, x) => a + x.e - x.s, 0) }))
   const summary = typeof input.summary === 'string' && input.summary.trim() ? input.summary.trim().slice(0, 600) : 'I’ll make the edits below.'
   const plan: Plan = { summary, groups, shorts, items, total: items.length, ms: items.reduce((a, x) => a + x.e - x.s, 0), adjusted: 0, source: 'llm' }
+  const kept = (si: number) => { const S = ix.sentences[si]; return !!S && S.w.some(w => st.v1.some(iv => (w.s + w.e) / 2 >= iv.s && (w.s + w.e) / 2 < iv.e)) }
+  const clip = (t: unknown, n: number) => String(t ?? '').trim().slice(0, n)
+  if (typeof input.answer === 'string' && input.answer.trim()) plan.answer = input.answer.trim().slice(0, 1500)
+  const moments = arr(input.moments).flatMap((m: any) => { const si = Number(m?.sentence); if (!inShown(si)) { errors.push(`moment S${m?.sentence}: sentence number out of range`); return [] } return [{ at: ix.sentences[si].s, label: clip(m.label, 120) || `S${si}` }] }).slice(0, 12)
+  if (moments.length) plan.moments = moments
+  const extras: PlanExtras = {}
+  const c = input.captions
+  if (c && typeof c === 'object') {
+    const cap: NonNullable<PlanExtras['captions']> = {}
+    if (typeof c.on === 'boolean' && c.on !== st.cap.on) cap.on = c.on
+    if (['clean', 'bold', 'boxed'].includes(c.style) && c.style !== st.cap.style) cap.style = c.style
+    if (cap.on !== undefined || cap.style) extras.captions = cap
+  }
+  const broll = arr(input.broll).flatMap((b: any) => {
+    const si = Number(b?.sentence); const asset = BROLL_LIBRARY.find(a => a.id === b?.asset)
+    if (!inShown(si) || !kept(si)) { errors.push(`broll S${b?.sentence}: that sentence is out of range or already cut`); return [] }
+    if (!asset) { errors.push(`broll S${si}: "${b?.asset}" is not in the B-roll library (${BROLL_LIBRARY.map(a => a.id).join(', ')})`); return [] }
+    if (st.broll.some(x => Math.abs(x.anchor - ix.sentences[si].s) < 1500)) return []
+    return [{ asset: asset.id, at: ix.sentences[si].s, dur: asset.dur, reason: clip(b.reason, 140) || asset.name }]
+  }).slice(0, 8)
+  if (broll.length) extras.broll = broll
+  const toChapters = (list: unknown) => arr(list).flatMap((ch: any) => { const si = Number(ch?.sentence); if (!inShown(si)) { errors.push(`chapter S${ch?.sentence}: sentence number out of range`); return [] } return [{ at: si === 0 ? 0 : ix.sentences[si].s, label: clip(ch.title, 60) || 'Chapter' }] })
+    .sort((a, b) => a.at - b.at).filter((ch, i, all) => !i || ch.at - all[i - 1].at > 5000).slice(0, 20)
+  const chapters = toChapters(input.chapters).filter(ch => !st.markers.some(m => Math.abs(m.at - ch.at) < 1000))
+  if (chapters.length) extras.chapters = chapters
+  const a = input.audio
+  if (a && typeof a === 'object') {
+    const cur = st.audio ?? { studio: false, music: null, musicVol: 0.5 }
+    const out: NonNullable<PlanExtras['audio']> = {}
+    if (typeof a.studio === 'boolean' && a.studio !== cur.studio) out.studio = a.studio
+    if ((a.music === null || MUSIC_LIBRARY.some(m => m.id === a.music)) && a.music !== undefined && a.music !== cur.music) out.music = a.music
+    const v = Number(a.musicVol); if (a.musicVol != null && Number.isFinite(v)) { const c = Math.max(0, Math.min(1, v > 1 ? v / 100 : v)); if (Math.abs(c - cur.musicVol) > 0.02) out.musicVol = Math.round(c * 100) / 100 }
+    if (Object.keys(out).length) extras.audio = out
+  }
+  if (Object.keys(extras).length) plan.extras = extras
+  const pub = input.publish
+  if (pub && typeof pub === 'object') {
+    const kit: PublishKit = {
+      titles: arr(pub.titles).map(t => clip(t, 100)).filter(Boolean).slice(0, 5),
+      description: clip(pub.description, 1200),
+      chapters: toChapters(pub.chapters),
+      hashtags: arr(pub.hashtags).map(h => clip(h, 40).replace(/^#?/, '#').replace(/\s+/g, '')).filter(h => h.length > 1).slice(0, 10),
+    }
+    if (kit.titles.length || kit.description) plan.publish = kit
+  }
   return { plan, errors }
 }
 
@@ -152,7 +216,7 @@ export function rulesFallback(ix: MediaIndex, st: TimelineState, instruction: st
   return why ? { ...plan, note: `${why} The built-in planner made this plan instead.` } : plan
 }
 
-export async function planEdit(ix: MediaIndex, st: TimelineState, log: OpRecord[], instruction: string, prefs: Prefs, step: (s: string) => void): Promise<AgentResult> {
+export async function planEdit(ix: MediaIndex, st: TimelineState, log: OpRecord[], instruction: string, prefs: Prefs, step: (s: string) => void, history: Turn[] = []): Promise<AgentResult> {
   const base = { provider: 'rules', model: null, usage: null, llmMs: 0 }
   step('Reading the transcript, shots and speakers')
   if (config.llm.id === 'none') {
@@ -164,12 +228,18 @@ export async function planEdit(ix: MediaIndex, st: TimelineState, log: OpRecord[
     return { ...base, plan: rulesFallback(ix, st, instruction, prefs, 'This recording has no word-level transcript yet, so the AI can’t read it.') }
   }
   const tr = transcriptForModel(ix, st, config.llm.contextWords)
-  const user = `Recording: ${fmt(ix.duration)} long, ${ix.sentences.length} sentences.\n\n${tr.text}\n\nInstruction from the creator: “${instruction}”\n\nReply with the JSON object only.`
+  const library = BROLL_LIBRARY.map(a => `${a.id}: ${a.desc} (${(a.dur / 1000).toFixed(1)}s)`).join('\n')
+  const au = st.audio ?? { studio: false, music: null, musicVol: 0.5 }
+  const sound = `Studio sound is ${au.studio ? 'on' : 'off'}. Music: ${au.music ? `${MUSIC_LIBRARY.find(m => m.id === au.music)?.name ?? au.music} at ${Math.round(au.musicVol * 100)}%` : 'none'}.`
+  const cap = `${sound} Captions are ${st.cap.on ? `on, style ${st.cap.style}` : 'off'}. ${st.markers.length ? `Chapter markers: ${st.markers.map(m => `${m.label} at ${fmt(m.at)}`).join(', ')}.` : 'No chapter markers yet.'} ${st.shorts.length ? `Shorts already made: ${st.shorts.map(x => `"${x.title}"`).join(', ')}.` : ''}`
+  const past = history.slice(-8).map(t => `${t.role === 'user' ? 'Creator' : 'You'}: ${t.text.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')
+  const user = `Recording: ${fmt(ix.duration)} long, ${ix.sentences.length} sentences, ${fmt(seqLen(st))} after the current edit.\n${cap}\n\nB-roll library:\n${library}\n\n${tr.text}\n\n${past ? `Earlier in this conversation:\n${past}\n\n` : ''}Instruction from the creator: “${instruction}”\n\nReply with the JSON object only.`
   const messages = [{ role: 'system' as const, content: systemPrompt(prefs) }, { role: 'user' as const, content: user }]
   const usage = { input: 0, output: 0 }; let llmMs = 0
-  const track = (r: { usage: { input: number; output: number } | null; ms: number }) => { if (r.usage) { usage.input += r.usage.input; usage.output += r.usage.output } llmMs += r.ms }
+  let used = { id: config.llm.id as string, label: config.llm.label, model: config.llm.model }
+  const track = (r: { usage: { input: number; output: number } | null; ms: number; provider: typeof used }) => { if (r.usage) { usage.input += r.usage.input; usage.output += r.usage.output } llmMs += r.ms; used = r.provider }
   try {
-    step(`Planning the edit with ${config.llm.label} (${config.llm.model})`)
+    step(`Planning the edit with ${config.llm.label}`)
     const first = await chatJSON(messages); track(first)
     step('Checking each edit against the current timeline')
     let { plan, errors } = toPlan(ix, st, log, first.data ?? {}, tr.shownUntil)
@@ -186,8 +256,14 @@ export async function planEdit(ix: MediaIndex, st: TimelineState, log: OpRecord[
         console.warn('[agent] repair round failed:', (e as Error).message)
       }
     }
-    if (tr.truncated) plan = { ...plan, note: [plan.note, `The transcript was trimmed to fit ${config.llm.label}'s free limits; fillers, pauses and retakes still apply to the whole recording.`].filter(Boolean).join(' ') }
-    return { plan, provider: config.llm.id, model: config.llm.model, usage, llmMs }
+    // the model promised edits but none survived (or it forgot the switch): the rules know this request, so use them
+    if (!planHasEdits(plan) && !plan.answer && !plan.moments?.length && !plan.publish && !intentIsEmpty(parseIntent(instruction))) {
+      const rules = rulesFallback(ix, st, instruction, prefs)
+      if (planHasEdits(rules)) { step('Filling in the plan with the built-in planner'); plan = { ...rules, summary: plan.summary || rules.summary } }
+    }
+    if (tr.truncated) plan = { ...plan, note: [plan.note, `The transcript was trimmed to fit ${used.label}'s free limits; fillers, pauses and retakes still apply to the whole recording.`].filter(Boolean).join(' ') }
+    if (used.id !== config.llm.id) plan = { ...plan, note: [plan.note, `${config.llm.label} was busy, so ${used.label} answered instead.`].filter(Boolean).join(' ') }
+    return { plan, provider: used.id, model: used.model, usage, llmMs }
   } catch (e) {
     const err = e as Error
     const why = e instanceof LlmError ? err.message : `The AI provider failed (${err.message}).`

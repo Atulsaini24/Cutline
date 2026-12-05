@@ -11,6 +11,10 @@ export interface BrollClip { id: string; asset: string; anchor: number; dur: num
 export interface Short { id: string; title: string; hook: string; score: number; ranges: Range[]; dur: number; runId?: string | null }
 export type CaptionStyle = 'clean' | 'bold' | 'boxed'
 export interface Marker { id: string; at: number; label: string }
+/** The sound of the edit: Studio sound (cleanup EQ, compression, levelling) and a music bed that ducks under speech. */
+export interface AudioMix { studio: boolean; music: string | null; musicVol: number }
+export const MUSIC_IDS = ['lofi', 'ambient'] as const
+export const defaultAudio = (): AudioMix => ({ studio: false, music: null, musicVol: 0.5 })
 
 export interface TimelineState {
   duration: number
@@ -20,6 +24,7 @@ export interface TimelineState {
   cap: { on: boolean; style: CaptionStyle; edits: Record<number, string> }
   shorts: Short[]
   markers: Marker[]
+  audio: AudioMix
 }
 
 export type TimelineOp =
@@ -40,16 +45,17 @@ export type TimelineOp =
   | { type: 'removeMarker'; p: { id: string } }
   | { type: 'setState'; p: { state: TimelineState } }
   | { type: 'revertRun'; p: { runId: string } }
+  | { type: 'setAudio'; p: Partial<AudioMix> }
 
 export type OpRecord = TimelineOp & { id: string; version: number; author: Author; runId?: string | null; label: string; at: number }
 export type NewOp = TimelineOp & { author: Author; runId?: string | null; label: string }
 
-export const OP_TYPES = ['cut', 'deleteClip', 'split', 'trim', 'restore', 'addBroll', 'removeBroll', 'moveBroll', 'captionEdit', 'captionStyle', 'captionsOn', 'addShorts', 'removeShort', 'addMarker', 'removeMarker', 'setState', 'revertRun'] as const
+export const OP_TYPES = ['cut', 'deleteClip', 'split', 'trim', 'restore', 'addBroll', 'removeBroll', 'moveBroll', 'captionEdit', 'captionStyle', 'captionsOn', 'addShorts', 'removeShort', 'addMarker', 'removeMarker', 'setState', 'revertRun', 'setAudio'] as const
 
 export const initState = (duration: number): TimelineState => ({
   duration,
   v1: duration > 0 ? [{ s: 0, e: duration, leftBy: null }] : [],
-  removed: [], broll: [], cap: { on: true, style: 'clean', edits: {} }, shorts: [], markers: [],
+  removed: [], broll: [], cap: { on: true, style: 'clean', edits: {} }, shorts: [], markers: [], audio: defaultAudio(),
 })
 
 const clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o))
@@ -113,8 +119,9 @@ export function applyOp(st: TimelineState, op: OpRecord) {
     case 'removeShort': st.shorts = st.shorts.filter(x => x.id !== op.p.id); break
     case 'addMarker': st.markers.push(op.p); st.markers.sort((a, b) => a.at - b.at); break
     case 'removeMarker': st.markers = st.markers.filter(m => m.id !== op.p.id); break
-    case 'setState': { const c = clone(op.p.state); Object.assign(st, c, { duration: st.duration }); break }
+    case 'setState': { const c = clone(op.p.state); Object.assign(st, c, { duration: st.duration, audio: c.audio ?? st.audio ?? defaultAudio() }); break }
     case 'revertRun': break
+    case 'setAudio': st.audio = { ...(st.audio ?? defaultAudio()), ...op.p }; break
   }
 }
 
@@ -161,6 +168,13 @@ export function validateOp(st: TimelineState, op: NewOp, log: OpRecord[] = []): 
     case 'removeMarker': return st.markers.some(m => m.id === op.p.id) ? null : 'That marker does not exist.'
     case 'setState': return op.p.state && Array.isArray(op.p.state.v1) && op.p.state.v1.every(iv => rangeOk(iv.s, iv.e, d)) ? null : 'Snapshot is malformed.'
     case 'revertRun': return log.some(o => o.runId === op.p.runId) ? null : 'That AI run does not exist.'
+    case 'setAudio': {
+      const a = op.p ?? {}
+      if (a.studio !== undefined && typeof a.studio !== 'boolean') return 'Studio sound needs true or false.'
+      if (a.music !== undefined && a.music !== null && !(MUSIC_IDS as readonly string[]).includes(a.music)) return `Unknown music “${a.music}”.`
+      if (a.musicVol !== undefined && !(num(a.musicVol) && a.musicVol >= 0 && a.musicVol <= 1)) return 'Music level must be between 0 and 1.'
+      return Object.keys(a).length ? null : 'Nothing to change in the audio.'
+    }
   }
   return null
 }
