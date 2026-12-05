@@ -73,5 +73,23 @@ export function previewMusic(id: string | null) {
   const el = previewEl; setTimeout(() => { if (previewEl === el) { el.pause(); previewEl = null } }, 6000)
 }
 
+/** The extra audio track: each clip plays from its place on the timeline (t and at in timeline ms). */
+const extras = new Map<string, HTMLAudioElement>()
+export function syncExtras(clips: { id: string; url: string; at: number; dur: number; vol: number }[], t: number, playing: boolean, rate: number) {
+  const want = new Set(clips.map(c => c.id))
+  for (const [id, el] of extras) if (!want.has(id)) { el.pause(); extras.delete(id) }
+  for (const c of clips) {
+    let el = extras.get(c.id)
+    if (!el) { el = new Audio(); el.preload = 'auto'; el.src = c.url; extras.set(c.id, el) }
+    el.volume = Math.min(1, c.vol)
+    const pos = (t - c.at) / 1000, inside = pos >= 0 && pos * 1000 < c.dur
+    if (playing && inside) {
+      el.playbackRate = rate
+      if (el.paused) { if (Math.abs(el.currentTime - pos) > 0.05) el.currentTime = pos; el.play().catch(() => {}) }
+      else if (Math.abs(el.currentTime - pos) > 0.35) el.currentTime = pos
+    } else if (!el.paused) el.pause()
+  }
+}
+
 /** Silence everything (leaving the editor). */
-export function stopAll() { music?.pause(); previewEl?.pause(); previewEl = null }
+export function stopAll() { music?.pause(); previewEl?.pause(); previewEl = null; extras.forEach(e => e.pause()); extras.clear() }

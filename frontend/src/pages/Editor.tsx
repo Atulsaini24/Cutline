@@ -16,6 +16,8 @@ import AgentPanel from '../components/editor/AgentPanel'
 import { HistoryPanel, MediaPanel } from '../components/editor/SidePanels'
 import { CaptionsPanel, EffectsPanel } from '../components/editor/Studio'
 import { CommandPalette, ExportDialog, type Cmd } from '../components/editor/Overlays'
+import { ProcessingBar } from '../components/editor/Processing'
+import { CollabBar, usePresence } from '../components/editor/Collab'
 
 type LeftTab = 'tx' | 'caps' | 'fx' | 'media' | 'hist'
 type AnyTab = LeftTab | 'agent'
@@ -42,7 +44,7 @@ function usePlaybackLoop() {
         // loop the marked range, else the selected clip
         const m = ed.marks; let a: number | null = null, b: number | null = null
         if (m.in !== null && m.out !== null) { a = Math.min(m.in, m.out); b = Math.max(m.in, m.out) }
-        else if (ed.sel?.kind === 'clip') { a = srcToTl(ed.tl.v1, ed.sel.s); b = a + ed.sel.e - ed.sel.s }
+        else if (ed.sel?.kind === 'clip') { const sl = ed.sel; a = srcToTl(ed.tl.v1, sl.s); b = a + (sl.e - sl.s) / (ed.tl.v1.find(x => x.s === sl.s)?.speed ?? 1) }
         if (a !== null && b !== null && b - a > 200 && t >= b) t = a
       }
       if (t >= dur) { p.setT(dur); p.setPlaying(false); return }
@@ -57,6 +59,7 @@ export default function Editor() {
   const nav = useNavigate()
   const { id } = useParams()
   const { title, setTitle, cursor, log, undo, redo, tl, seq, setSeq, hlRun, setHlRun, send, status, loadError, syncing, projectId } = useEditor()
+  usePresence()
   const mode = useSession(s => s.mode); const serverUp = useSession(s => s.serverUp)
   useEffect(() => {
     usePlayback.getState().setT(0)
@@ -152,10 +155,12 @@ export default function Editor() {
             <Search size={13} />Search commands<Kbd>⌘K</Kbd>
           </button>
           <span className="w-px h-5 bg-ink-700 mx-1.5 hidden md:block" />
+          <CollabBar />
           <Button size="sm" variant="secondary" className="hidden sm:inline-flex" icon={<Share2 size={14} />} onClick={() => nav('/share/short-8')}>Share</Button>
           <Button size="sm" variant="agent" icon={<Upload size={14} />} onClick={() => setExportOpen(true)}>Export</Button>
         </div>
       </header>
+      {status === 'ready' && <ProcessingBar />}
 
       {status !== 'ready' ? (
         <div className="flex-1 grid place-items-center p-10 text-center">

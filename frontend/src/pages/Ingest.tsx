@@ -46,13 +46,16 @@ function RealIngest({ file, projectId: existing }: { file: File | null; projectI
           await handle.current.done; if (cancelled) return
           setPendingFile(null); setUploaded(true); setStatus({ text: 'Uploaded', tone: 'ok' }); push('Upload complete. Indexing job queued.', true)
         } else {
-          const d = await req('GET', `/projects/${id}`); if (d.project.job) setJob(d.project.job)
+          const d = await req('GET', `/projects/${id}`); if (d.project.job) setJob(d.project.job); if (d.index) setEarly(true)
           if (d.project.status === 'ready') setJob({ status: 'done', progress: 1, step: 'done', error: null })
         }
       } catch (e) { setStatus({ text: (e as Error).message, tone: 'error' }) }
     })()
     return () => { cancelled = true }
   }, [])
+  // the editor can open once the preview and waveform exist; the server says so with an early index
+  const [early, setEarly] = useState(false)
+  useEffect(() => onEvent(m => { if (m.type === 'index' && (!pid || m.projectId === pid)) setEarly(true) }), [pid])
   useEffect(() => onEvent(m => {
     if (m.type !== 'job' || m.job.type !== 'ingest' || (pid && m.projectId !== pid)) return
     setJob(prev => {
@@ -131,7 +134,8 @@ function RealIngest({ file, projectId: existing }: { file: File | null; projectI
               <AnimatePresence initial={false}>{feed.map(f => <motion.div key={f.id} layout initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className={`text-[13.5px] px-3 py-2 rounded-lg ${f.strong ? 'bg-accent-400/10 text-accent-200' : 'bg-ink-800 text-fog-200'}`}>{f.text}</motion.div>)}</AnimatePresence>
               {!feed.length && <div className="text-[13px] text-fog-500 px-1">Results appear here as each step finishes.</div>}
             </div>
-            <div className="mt-4"><Button variant={done ? 'agent' : 'secondary'} disabled={!done || !pid} onClick={() => nav(`/editor/${pid}`)}>Open in editor</Button></div>
+            <div className="mt-4 flex flex-wrap items-center gap-3"><Button variant={done || early ? 'agent' : 'secondary'} disabled={!(done || early) || !pid} onClick={() => nav(`/editor/${pid}`)}>{done ? 'Open in editor' : early ? 'Start editing now' : 'Open in editor'}</Button>
+              {early && !done && <span className="text-[12.5px] text-fog-400">The preview is ready. The transcript keeps filling in while you edit.</span>}</div>
           </div>
         </section>
       </main>

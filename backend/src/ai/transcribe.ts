@@ -48,14 +48,20 @@ async function cloudChunk(file: string, offsetMs: number): Promise<Words> {
     throw new Error(`Transcription service returned ${res.status}: ${body}`)
   }
 }
-async function transcribeCloud(audioFile: string, workDir: string, onProgress: (p: number) => void): Promise<Words> {
+async function transcribeCloud(audioFile: string, workDir: string, durationMs: number, onProgress: (p: number) => void, onPartial?: OnPartial): Promise<Words> {
   const dir = path.join(workDir, 'chunks'); fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true })
   // Free tiers accept up to 25 MB per request: 10-minute chunks of 48 kbps mono are ~3.6 MB.
-  await run('ffmpeg', ['-y', '-i', audioFile, '-f', 'segment', '-segment_time', '600', '-c', 'copy', path.join(dir, 'c%03d.mp3')])
+  // the first chunk is 2 minutes, so the opening of the transcript reaches the editor quickly
+  const cuts: number[] = []; for (let t = 120; t * 1000 < durationMs; t += 600) cuts.push(t)
+  await run('ffmpeg', ['-y', '-i', audioFile, '-f', 'segment', ...(cuts.length ? ['-segment_times', cuts.join(',')] : ['-segment_time', '600']), '-c', 'copy', path.join(dir, 'c%03d.mp3')])
+  const starts = [0, ...cuts.map(c => c * 1000)]
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.mp3')).sort()
   const words: Words = []
   try {
-    for (let k = 0; k < files.length; k++) { words.push(...await cloudChunk(path.join(dir, files[k]), k * 600_000)); onProgress((k + 1) / files.length) }
+    for (let k = 0; k < files.length; k++) {
+      words.push(...await cloudChunk(path.join(dir, files[k]), starts[k] ?? k * 600_000)); onProgress((k + 1) / files.length)
+      if (k < files.length - 1) onPartial?.(realWords(words), starts[k + 1] ?? (k + 1) * 600_000)
+    }
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   return words
 }
@@ -105,7 +111,7 @@ async function pcmWindow(audioFile: string, w: Range): Promise<Float32Array> {
   const buf = Buffer.concat(chunks)
   return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length - (buf.length % 4)))
 }
-async function transcribeLocal(audioFile: string, silences: Range[], durationMs: number, onProgress: (p: number) => void): Promise<Words> {
+async function transcribeLocal(audioFile: string, silences: Range[], durationMs: number, onProgress: (p: number) => void, onPartial?: OnPartial): Promise<Words> {
   const asr = await getLocalPipe()
   const windows = speechWindows(silences, durationMs)
   const words: Words = []
@@ -123,6 +129,7 @@ async function transcribeLocal(audioFile: string, silences: Range[], durationMs:
       words.push({ text, s, e: Math.max(e, s + 40) })
     }
     onProgress((k + 1) / windows.length)
+    if (k < windows.length - 1) onPartial?.(realWords(words), w.e)
   }
   return words
 }
@@ -138,11 +145,13 @@ export function realWords(words: Words): Words {
   return kept.length <= 4 && STOCK.test(text) ? [] : kept
 }
 
-export async function transcribe(audioFile: string, workDir: string, durationMs: number, silences: Range[], onProgress: (p: number) => void): Promise<TranscriptResult> {
+/** Called as the transcript grows: the words so far, and the time they reach. */
+export type OnPartial = (words: Words, upto: number) => void
+export async function transcribe(audioFile: string, workDir: string, durationMs: number, silences: Range[], onProgress: (p: number) => void, onPartial?: OnPartial): Promise<TranscriptResult> {
   const notes: string[] = []
   if (config.stt.id === 'groq' || config.stt.id === 'custom') {
     try {
-      const words = realWords(await transcribeCloud(audioFile, workDir, onProgress))
+      const words = realWords(await transcribeCloud(audioFile, workDir, durationMs, onProgress, onPartial))
       if (words.length) return { words, source: 'whisper', engine: config.stt.id === 'groq' ? `Groq ${config.stt.model}` : config.stt.model }
       notes.push('The transcription service found no speech.')
     } catch (e) {
@@ -153,7 +162,7 @@ export async function transcribe(audioFile: string, workDir: string, durationMs:
   if (config.stt.id !== 'none' && await localWhisperAvailable()) {
     try {
       onProgress(0)
-      const words = realWords(await transcribeLocal(audioFile, silences, durationMs, onProgress))
+      const words = realWords(await transcribeLocal(audioFile, silences, durationMs, onProgress, onPartial))
       if (words.length) return { words, source: 'whisper', engine: `local ${config.stt.localModel}`, note: notes.join(' ') || undefined }
       notes.push('Local Whisper found no speech.')
     } catch (e) {

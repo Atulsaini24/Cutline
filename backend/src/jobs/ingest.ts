@@ -6,7 +6,8 @@ import { emit } from '../realtime'
 import { dirs, ensure } from '../storage'
 import { extractAudio, loudness, makePoster, makeProxy, motionTrack, peaks, probe, run, scenes, silences } from '../media/ffmpeg'
 import { speechSegments, transcribe } from '../ai/transcribe'
-import { onFinalFailure, register } from './queue'
+import { enqueue, onFinalFailure, register } from './queue'
+import { describeFrames, sampleFrames, visionOn } from '../ai/vision'
 import { buildIndex } from '../../../shared/analysis'
 import type { RawIndex } from '../../../shared/types'
 
@@ -46,20 +47,56 @@ register('ingest', async ({ payload, progress, signal }) => {
     progress(0.45, 'silences'); sil = await silences(audio)
     asset.loudness = await loudness(audio, signal).catch(() => null)
   }
+  // The editor can open now: the proxy plays, the waveform and pauses are known. Until the transcript
+  // arrives, stretches of speech stand in for words; cuts are in source time, so they stay valid after.
+  const early = (words: RawIndex['words'], upto: number, source: RawIndex['source']) => {
+    const rest = speechSegments(sil, info.duration).filter(w => w.s >= upto)
+    const raw: RawIndex = { id: pid, duration: info.duration, source, words: [...words, ...rest], scenes: [], silences: sil, peaks: pk, engine: 'processing', partial: { upto } }
+    return db.prepare('UPDATE projects SET index_json = ?, asset_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(raw), JSON.stringify(asset), now(), pid)
+      .then(() => emit(pid, { type: 'index', partial: true, upto }))
+  }
+  await early([], 0, 'segments')
   progress(0.52, 'scenes')
   const sc = info.hasVideo ? await scenes(proxy).catch(() => []) : []
   const focus = info.hasVideo ? await motionTrack(proxy, signal).catch(() => undefined) : undefined
 
   progress(0.56, 'transcript')
-  const t = info.hasAudio ? await transcribe(asset.audio!, dir, info.duration, sil, f => progress(0.56 + f * 0.36, 'transcript')) : { words: [], source: 'segments' as const, engine: 'none', note: 'This file has no audio track.' }
+  let lastEarly = 0
+  const onPartial = (ws: RawIndex['words'], upto: number) => { if (Date.now() - lastEarly < 3000) return; lastEarly = Date.now(); void early(ws, upto, 'whisper').catch(() => {}) }
+  const t = info.hasAudio ? await transcribe(asset.audio!, dir, info.duration, sil, f => progress(0.56 + f * 0.36, 'transcript'), onPartial) : { words: [], source: 'segments' as const, engine: 'none', note: 'This file has no audio track.' }
   const words = t.words.length ? t.words : speechSegments(sil, info.duration)
 
   progress(0.94, 'analysis')
   const raw: RawIndex = { id: pid, duration: info.duration, source: t.words.length ? t.source : 'segments', words, scenes: sc, silences: sil, peaks: pk, focus, engine: t.engine, note: t.note }
   const ix = buildIndex(raw)
-  await setProject(pid, { index_json: JSON.stringify(raw), asset_json: JSON.stringify(asset), status: 'ready' })
+  await db.prepare('UPDATE projects SET index_json = ?, asset_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(raw), JSON.stringify(asset), now(), pid)
+  await setProject(pid, { status: 'ready' })
+  emit(pid, { type: 'index', partial: false })
   progress(1, 'done')
+  // what's on screen is worked out afterwards, so the editor opens without waiting for it
+  if (info.hasVideo && visionOn()) await enqueue('vision', pid, { projectId: pid }, 2)
   return { words: ix.stats.words, lines: ix.stats.lines, fillers: ix.stats.fillers, retakes: ix.stats.retakes, shots: ix.stats.shots, source: raw.source, engine: t.engine, note: t.note ?? null }
+})
+
+/** Describe what's on screen through the recording (see ai/vision.ts) and add it to the index. */
+register('vision', async ({ payload, progress, signal }) => {
+  const pid: string = payload.projectId
+  const p = (await db.prepare('SELECT * FROM projects WHERE id = ?').get(pid)) as ProjectRow | undefined
+  if (!p?.index_json) return { skipped: 'no index' }
+  const asset = json<Asset>(p.asset_json, { fileName: '' })
+  const src = asset.proxy && fs.existsSync(asset.proxy) ? asset.proxy : asset.original
+  if (!src || !fs.existsSync(src) || asset.hasVideo === false) return { skipped: 'no video' }
+  progress(0.02, 'sampling frames')
+  const dir = path.join(dirs.project(pid), 'frames')
+  const { step, files } = await sampleFrames(src, p.duration, dir, signal)
+  const notes = await describeFrames(dir, files, step, f => progress(0.05 + f * 0.93, 'looking at frames'), signal)
+  // re-read: the transcript or motion track may have been updated while this ran
+  const fresh = (await db.prepare('SELECT index_json FROM projects WHERE id = ?').get(pid)) as { index_json: string | null } | undefined
+  const raw = json<RawIndex | null>(fresh?.index_json, null); if (!raw) return { skipped: 'no index' }
+  raw.frames = notes; raw.frameStep = step
+  await db.prepare('UPDATE projects SET index_json = ? WHERE id = ?').run(JSON.stringify(raw), pid)
+  emit(pid, { type: 'frames', frames: notes, step })
+  return { frames: notes.length, step }
 })
 
 onFinalFailure(j => { if (j.type === 'ingest' && j.project_id) void setProject(j.project_id, { status: 'failed', error: j.error }) })

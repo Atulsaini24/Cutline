@@ -5,17 +5,22 @@ import bcrypt from 'bcryptjs'
 import { z } from 'zod'
 import { checkPassword, createUser, requireUser, signToken, type AuthedRequest } from '../auth'
 import { config, providerDetails, providers } from '../config'
-import { db, id, json, now, type Asset, type ProjectRow } from '../db'
+import { db, id, isPostgres, json, now, type Asset, type ProjectRow } from '../db'
 import { emit } from '../realtime'
-import { assembleParts, dirs, ensure } from '../storage'
-import { cancelWhere, enqueue, publicJob, type JobRow } from '../jobs/queue'
+import { assembleParts, dirs, ensure, extraAudioFile } from '../storage'
+import { cancelWhere, enqueue, publicJob, queueStats, type JobRow } from '../jobs/queue'
+import { styleFile } from '../jobs/style'
 import { DEFAULT_RENDER_OPTIONS, publicRender, update as updateRender, type RenderOptions, type RenderRow } from '../jobs/render'
 import { commitOps, loadOps, OpError } from '../ops'
 import { planEdit, type Turn } from '../ai/agent'
+import { visionOn } from '../ai/vision'
 import { chatJSON, pingLlm } from '../ai/llm'
+import { translateLines } from '../ai/translate'
+import { ttsOn, VOICES } from '../ai/tts'
 import { localWhisperAvailable, transcribeCommand } from '../ai/transcribe'
 import { MEDIA_EXT, rateLimit, userKey } from '../security'
 import { buildIndex } from '../../../shared/analysis'
+import { probe, run } from '../media/ffmpeg'
 import { fetchStock, searchStock, stockFile, stockOn } from '../media/stock'
 import { initState, replay, seqDur, validateOp, type NewOp, type TimelineState } from '../../../shared/timeline'
 import { CAPTION_STYLES, LOOK_IDS, TRANSITION_IDS, lookError, textError, type TextOverlay } from '../../../shared/fx'
@@ -30,10 +35,22 @@ const wrap = (fn: (req: AuthedRequest, res: Response) => unknown) => async (req:
     console.error(e); if (!res.headersSent) res.status(500).json({ error: 'Something went wrong on the server. Check the server log for details.' })
   }
 }
+/** A project you own, or one shared with you to edit. */
 const own = async (req: AuthedRequest) => {
-  const p = (await db.prepare('SELECT * FROM projects WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id)) as ProjectRow | undefined
+  const p = (await db.prepare('SELECT * FROM projects p WHERE p.id = ? AND (p.user_id = ? OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = ?))').get(req.params.id, req.user.id, req.user.id)) as ProjectRow | undefined
   if (!p) throw new OpError(404, 'Project not found.')
   return p
+}
+/** Only the owner may delete a project or change who it is shared with. */
+const ownerOnly = async (req: AuthedRequest) => {
+  const p = await own(req)
+  if (p.user_id !== req.user.id) throw new OpError(403, 'Only the owner of this project can do that.')
+  return p
+}
+const membersOf = async (p: ProjectRow) => {
+  const owner = (await db.prepare('SELECT id, name, email FROM users WHERE id = ?').get(p.user_id)) as any
+  const rows = (await db.prepare('SELECT u.id, u.name, u.email, m.role FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY m.added_at').all(p.id)) as any[]
+  return [{ id: owner.id, name: owner.name, email: owner.email, role: 'owner' }, ...rows]
 }
 const ownRender = async (req: AuthedRequest) => {
   const r = (await db.prepare('SELECT * FROM renders WHERE id = ? AND user_id = ?').get(req.params.rid, req.user.id)) as RenderRow | undefined
@@ -64,7 +81,30 @@ api.get('/health', wrap(async (_req, res) => {
   const p = providers(); const ai = providerDetails()
   // report what will actually run: "local" without the package installed means speech segments
   if (p.transcribe === 'local' && !(await localWhisperAvailable())) { p.transcribe = 'none'; ai.transcribe = { ...ai.transcribe, id: 'none', model: null, configured: false } }
-  res.json({ ok: true, version: '0.4.0', providers: p, ai, stock: stockOn() })
+  res.json({ ok: true, version: '0.6.0', providers: p, ai, stock: stockOn(), vision: visionOn(), dub: ttsOn() && config.llm.id !== 'none', voices: VOICES })
+}))
+/** System status: workers, queue depth and job timings (p50/p95) over the last 24 hours. Totals only, across
+ *  everyone; the only job details shown are your own recent failures. */
+api.get('/ops/status', requireUser, wrap(async (req, res) => {
+  const t = now(); const day = t - 24 * 3600_000
+  const workers = ((await db.prepare('SELECT * FROM workers ORDER BY started_at').all()) as any[]).map(w => ({
+    id: w.id, host: w.host, pid: w.pid, role: w.role, concurrency: w.concurrency, running: w.running, done: w.done, failed: w.failed,
+    alive: t - Number(w.heartbeat_at) < 20000, seenAgo: t - Number(w.heartbeat_at), upFor: t - Number(w.started_at), self: w.id === queueStats().worker,
+  }))
+  const counts = (await db.prepare("SELECT type, status, COUNT(*) AS n FROM jobs WHERE status IN ('queued', 'claimed', 'running') OR updated_at > ? GROUP BY type, status").all(day)) as { type: string; status: string; n: number }[]
+  const fin = (await db.prepare("SELECT type, status, created_at, started_at, finished_at, attempts FROM jobs WHERE finished_at > ? ORDER BY finished_at DESC LIMIT 2000").all(day)) as any[]
+  const pct = (xs: number[], q: number) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return Math.round(s[Math.min(s.length - 1, Math.floor(q * (s.length - 1) + 0.5))]) }
+  const types = [...new Set([...counts.map(c => c.type), ...fin.map(f => f.type)])]
+  const byType = types.map(type => {
+    const done = fin.filter(f => f.type === type && f.status === 'done' && f.started_at)
+    const run = done.map(f => Number(f.finished_at) - Number(f.started_at)), wait = done.map(f => Number(f.started_at) - Number(f.created_at))
+    const c = (st: string) => Number(counts.find(x => x.type === type && x.status === st)?.n ?? 0)
+    return { type, queued: c('queued'), running: c('running') + c('claimed'), done: c('done'), failed: c('failed'), canceled: c('canceled'),
+      retried: done.filter(f => f.attempts > 1).length, p50: pct(run, 0.5), p95: pct(run, 0.95), waitP95: pct(wait, 0.95) }
+  })
+  const mine = ((await db.prepare("SELECT j.type, j.error, j.updated_at FROM jobs j JOIN projects p ON p.id = j.project_id WHERE p.user_id = ? AND j.status = 'failed' AND j.updated_at > ? ORDER BY j.updated_at DESC LIMIT 5").all(req.user!.id, day)) as any[])
+    .map(j => ({ type: j.type, error: String(j.error ?? '').slice(0, 200), at: Number(j.updated_at) }))
+  res.json({ at: t, workers, types: byType, queued: byType.reduce((a, x) => a + x.queued, 0), running: byType.reduce((a, x) => a + x.running, 0), yourFailures: mine, runJobs: config.runJobs })
 }))
 api.get('/ai/status', requireUser, wrap(async (_req, res) => {
   const d = providerDetails()
@@ -130,8 +170,8 @@ api.get('/me/usage', requireUser, wrap(async (req, res) => {
 
 /* ---------- projects ---------- */
 api.get('/projects', requireUser, wrap(async (req, res) => {
-  const rows = (await db.prepare('SELECT * FROM projects WHERE user_id = ? ORDER BY updated_at DESC').all(req.user.id)) as ProjectRow[]
-  res.json({ projects: await Promise.all(rows.map(projectSummary)) })
+  const rows = (await db.prepare('SELECT p.*, u.name AS owner_name FROM projects p JOIN users u ON u.id = p.user_id WHERE p.user_id = ? OR p.id IN (SELECT project_id FROM project_members WHERE user_id = ?) ORDER BY p.updated_at DESC').all(req.user.id, req.user.id)) as (ProjectRow & { owner_name: string })[]
+  res.json({ projects: await Promise.all(rows.map(async r => ({ ...await projectSummary(r), shared: r.user_id !== req.user.id ? { owner: r.owner_name } : null }))) })
 }))
 api.post('/projects', requireUser, wrap(async (req, res) => {
   const b = z.object({ title: z.string().trim().min(1).max(140) }).parse(req.body)
@@ -151,8 +191,27 @@ api.patch('/projects/:id', requireUser, wrap(async (req, res) => {
   const p = await own(req); const b = z.object({ title: z.string().trim().min(1).max(140) }).parse(req.body)
   await db.prepare('UPDATE projects SET title = ?, updated_at = ? WHERE id = ?').run(b.title, now(), p.id); res.json({ ok: true })
 }))
+/* Sharing a project to edit together. Only people who already have a Cutline account can be added; no email
+   is sent, so tell them yourself. Everyone on the project sees each other's cursor and edits live. */
+api.get('/projects/:id/members', requireUser, wrap(async (req, res) => { const p = await own(req); res.json({ members: await membersOf(p), you: req.user.id, owner: p.user_id === req.user.id }) }))
+api.post('/projects/:id/members', requireUser, rateLimit('invite', 30, 60 * 60_000, userKey), wrap(async (req, res) => {
+  const p = await ownerOnly(req); const b = z.object({ email: z.string().trim().toLowerCase().email().max(200) }).parse(req.body)
+  const u = (await db.prepare('SELECT id, name FROM users WHERE email = ?').get(b.email)) as { id: string; name: string } | undefined
+  if (!u) throw new OpError(404, 'No Cutline account uses that email. Ask them to sign up, then add them again.')
+  if (u.id === p.user_id) throw new OpError(400, 'That’s you; you already own this project.')
+  if (await count('SELECT COUNT(*) n FROM project_members WHERE project_id = ?', p.id) >= 10) throw new OpError(400, 'A project can be shared with at most 10 people.')
+  await db.prepare(`INSERT INTO project_members (project_id, user_id, role, added_at) VALUES (?, ?, 'editor', ?)${isPostgres ? ' ON CONFLICT DO NOTHING' : ' ON CONFLICT (project_id, user_id) DO NOTHING'}`).run(p.id, u.id, now())
+  const members = await membersOf(p); emit(p.id, { type: 'members', members }); res.json({ members })
+}))
+api.delete('/projects/:id/members/:uid', requireUser, wrap(async (req, res) => {
+  const p = await own(req)
+  // the owner removes anyone; a member can leave
+  if (p.user_id !== req.user.id && req.params.uid !== req.user.id) throw new OpError(403, 'Only the owner can remove other people.')
+  await db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').run(p.id, req.params.uid)
+  const members = await membersOf(p); emit(p.id, { type: 'members', members, removed: req.params.uid }); res.json({ members })
+}))
 api.delete('/projects/:id', requireUser, wrap(async (req, res) => {
-  const p = await own(req); await deleteProjectFiles(p.id)
+  const p = await ownerOnly(req); await deleteProjectFiles(p.id)
   await db.prepare('DELETE FROM projects WHERE id = ?').run(p.id); res.json({ ok: true })
 }))
 api.get('/projects/:id/media/:kind', requireUser, wrap(async (req, res) => {
@@ -160,6 +219,26 @@ api.get('/projects/:id/media/:kind', requireUser, wrap(async (req, res) => {
   const f = req.params.kind === 'proxy' ? a.proxy : req.params.kind === 'poster' ? a.poster : undefined
   if (!f || !fs.existsSync(f)) throw new OpError(404, 'Not ready yet.')
   res.sendFile(f, { headers: { 'Cache-Control': 'private, max-age=3600' } })
+}))
+
+/* ---------- what's on screen ---------- */
+api.get('/projects/:id/frames', requireUser, wrap(async (req, res) => {
+  const p = await own(req); const raw = json<RawIndex | null>(p.index_json, null)
+  const job = (await db.prepare("SELECT * FROM jobs WHERE project_id = ? AND type = 'vision' ORDER BY created_at DESC LIMIT 1").get(p.id)) as JobRow | undefined
+  res.json({ frames: raw?.frames ?? [], step: raw?.frameStep ?? null, on: visionOn(), job: job ? publicJob(job) : null })
+}))
+api.post('/projects/:id/frames', requireUser, rateLimit('frame analysis', 10, 60 * 60_000), wrap(async (req, res) => {
+  const p = await own(req); if (!visionOn()) throw new OpError(503, 'Looking at frames needs a GEMINI_API_KEY in backend/.env.')
+  if (!p.index_json) throw new OpError(409, 'This project is still being processed.')
+  await cancelWhere('vision', { projectId: p.id })
+  res.json({ jobId: await enqueue('vision', p.id, { projectId: p.id }, 2) })
+}))
+api.get('/projects/:id/frames/:n', requireUser, wrap(async (req, res) => {
+  const p = await own(req); const n = Number(req.params.n)
+  if (!Number.isInteger(n) || n < 1 || n > 99999) throw new OpError(400, 'Bad frame number.')
+  const f = path.join(dirs.project(p.id), 'frames', `f_${String(n).padStart(5, '0')}.jpg`)
+  if (!fs.existsSync(f)) throw new OpError(404, 'No such frame.')
+  res.sendFile(f, { headers: { 'Cache-Control': 'private, max-age=86400' } })
 }))
 
 /* ---------- resumable uploads ---------- */
@@ -228,11 +307,47 @@ api.post('/projects/:id/reindex', requireUser, wrap(async (req, res) => {
 
 /* ---------- op log ---------- */
 const opSchema = z.object({ type: z.string(), author: z.enum(['user', 'agent']), runId: z.string().max(60).nullish(), label: z.string().min(1).max(200), p: z.any() })
+/* The extra audio track: upload a voice-over or your own music (up to 60 MB). It is converted to AAC and
+   referenced by an id; placing it on the timeline is an ordinary edit (addAudio), so it can be undone. */
+api.post('/projects/:id/audio', requireUser, rateLimit('audio upload', 30, 60 * 60_000, userKey), express.raw({ type: () => true, limit: '60mb' }), wrap(async (req, res) => {
+  const p = await own(req)
+  const body = req.body as Buffer; if (!Buffer.isBuffer(body) || body.length < 1000) throw new OpError(400, 'Send the audio file as the request body.')
+  const name = String(req.query.name ?? 'audio').replace(/[^\w .()-]+/g, '').slice(0, 80) || 'audio'
+  const asset = id('a_'); const dir = ensure(dirs.audio(p.id)); const tmp = path.join(dir, `${asset}.upload`); const out = path.join(dir, `${asset}.m4a`)
+  fs.writeFileSync(tmp, body)
+  try {
+    const info = await probe(tmp).catch(() => null)
+    if (!info?.hasAudio) throw new OpError(400, 'That file has no audio FFmpeg can read.')
+    if (info.duration > 30 * 60_000) throw new OpError(400, 'Extra audio can be up to 30 minutes long.')
+    await run('ffmpeg', ['-y', '-i', tmp, '-vn', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2', out])
+    res.json({ asset, name, dur: info.duration })
+  } finally { fs.rmSync(tmp, { force: true }) }
+}))
+api.get('/projects/:id/audio/:asset', requireUser, wrap(async (req, res) => {
+  const p = await own(req); const f = extraAudioFile(p.id, req.params.asset)
+  if (!f) throw new OpError(404, 'No such audio clip.')
+  res.sendFile(f, { headers: { 'Cache-Control': 'private, max-age=86400' } })
+}))
+/* Match a reference style: upload a video you made or have rights to; it is measured and then deleted. */
+api.post('/projects/:id/style', requireUser, rateLimit('style reference', 10, 60 * 60_000, userKey), express.raw({ type: () => true, limit: '500mb' }), wrap(async (req, res) => {
+  const p = await own(req)
+  const body = req.body as Buffer; if (!Buffer.isBuffer(body) || body.length < 10_000) throw new OpError(400, 'Send the reference video as the request body.')
+  const name = String(req.query.name ?? 'reference').replace(/[^\w .()-]+/g, '').slice(0, 80) || 'reference'
+  const file = path.join(ensure(path.join(dirs.project(p.id), 'style-in')), `${id('ref_')}.bin`); fs.writeFileSync(file, body)
+  const jobId = await enqueue('style', p.id, { projectId: p.id, file, name }, 1)
+  res.json({ jobId })
+}))
+api.get('/projects/:id/style', requireUser, wrap(async (req, res) => {
+  const p = await own(req)
+  const job = (await db.prepare("SELECT * FROM jobs WHERE project_id = ? AND type = 'style' ORDER BY created_at DESC LIMIT 1").get(p.id)) as JobRow | undefined
+  res.json({ profile: fs.existsSync(styleFile(p.id)) ? json(fs.readFileSync(styleFile(p.id), 'utf8'), null) : null, job: job ? publicJob(job) : null, vision: visionOn() })
+}))
+api.delete('/projects/:id/style', requireUser, wrap(async (req, res) => { const p = await own(req); fs.rmSync(styleFile(p.id), { force: true }); res.json({ ok: true }) }))
 api.post('/projects/:id/ops', requireUser, wrap(async (req, res) => {
   const p = await own(req)
-  const b = z.object({ baseHead: z.number().int().min(0), ops: z.array(opSchema).min(1).max(500), clientId: z.string().max(40).optional() }).parse(req.body)
-  const out = await commitOps(p, b.baseHead, b.ops as NewOp[])
-  emit(p.id, { type: 'ops', head: out.head, records: out.records, clientId: b.clientId })
+  const b = z.object({ baseHead: z.number().int().min(0), ops: z.array(opSchema).min(1).max(500), clientId: z.string().max(40).optional(), rebase: z.boolean().optional() }).parse(req.body)
+  const out = await commitOps(p, b.baseHead, b.ops as NewOp[], { rebase: b.rebase, userId: req.user.id })
+  emit(p.id, { type: 'ops', head: out.head, records: out.records, clientId: b.clientId, by: { id: req.user.id, name: req.user.name } })
   res.json(out)
 }))
 api.patch('/projects/:id/head', requireUser, wrap(async (req, res) => {
@@ -281,19 +396,9 @@ api.post('/demo/agent', rateLimit('demo AI', 25, 15 * 60_000), wrap(async (req, 
 api.post('/translate', rateLimit('caption translation', 12, 15 * 60_000), wrap(async (req, res) => {
   const b = z.object({ lang: z.string().trim().min(2).max(40), lines: z.array(z.object({ i: z.number().int().min(0), text: z.string().max(600) })).min(1).max(3000) }).parse(req.body)
   if (config.llm.id === 'none') { res.status(503).json({ error: 'Translation needs an AI provider. Add a free key in Settings.' }); return }
-  const out: Record<number, string> = {}; let provider = config.llm.id as string
-  for (let k = 0; k < b.lines.length; k += 120) {
-    const batch = b.lines.slice(k, k + 120)
-    const r = await chatJSON([
-      { role: 'system', content: `You translate video captions into ${b.lang}. Keep the meaning, tone and names; keep each line short and natural to read on screen. Reply with JSON only: {"lines": {"<number>": "<translation>"}} with one entry for every number given.` },
-      { role: 'user', content: JSON.stringify(Object.fromEntries(batch.map(l => [l.i, l.text]))) },
-    ], { maxTokens: 6000 })
-    provider = r.provider.id
-    const lines = (r.data as any)?.lines ?? {}
-    for (const l of batch) { const t = lines[l.i] ?? lines[String(l.i)]; if (typeof t === 'string' && t.trim()) out[l.i] = t.trim().slice(0, 600) }
-  }
-  if (!Object.keys(out).length) { res.status(502).json({ error: 'The AI returned no translation. Try again.' }); return }
-  res.json({ lang: b.lang, lines: out, missing: b.lines.length - Object.keys(out).length, provider })
+  const r = await translateLines(b.lang, b.lines)
+  if (!Object.keys(r.lines).length) { res.status(502).json({ error: 'The AI returned no translation. Try again.' }); return }
+  res.json({ lang: b.lang, ...r })
 }))
 
 // Stock B-roll: search Pexels, then fetch the chosen clip once so preview and export share it.
@@ -337,9 +442,11 @@ api.post('/projects/:id/agent', requireUser, rateLimit('AI', 30, 60 * 60_000, us
 const resolutionFrom = (v: unknown): RenderOptions['resolution'] => (v === '720' ? '720' : v === '4k' || v === '2160' ? '2160' : v === 'source' ? 'source' : '1080')
 api.post('/projects/:id/renders', requireUser, rateLimit('render', 40, 60 * 60_000, userKey), wrap(async (req, res) => {
   const p = await own(req)
-  const b = z.object({ targets: z.array(z.string()).min(1).max(10), resolution: z.enum(['720', '1080', '2160', '4k', 'source']).optional(), cleanAudio: z.boolean().optional() }).parse(req.body)
+  const b = z.object({ targets: z.array(z.string()).min(1).max(10), resolution: z.enum(['720', '1080', '2160', '4k', 'source']).optional(), cleanAudio: z.boolean().optional(),
+    dub: z.object({ lang: z.string().trim().min(2).max(40), voice: z.enum(VOICES.map(v => v.id) as [string, ...string[]]) }).optional() }).parse(req.body)
   const s = req.user.settings as any
-  const options: RenderOptions = { resolution: resolutionFrom(b.resolution ?? s.resolution ?? DEFAULT_RENDER_OPTIONS.resolution), cleanAudio: b.cleanAudio ?? !!s.cleanAudio }
+  if (b.dub && (!ttsOn() || config.llm.id === 'none')) throw new OpError(503, 'Dubbing needs a free GEMINI_API_KEY in backend/.env (it translates and speaks the lines).')
+  const options: RenderOptions = { resolution: resolutionFrom(b.resolution ?? s.resolution ?? DEFAULT_RENDER_OPTIONS.resolution), cleanAudio: b.cleanAudio ?? !!s.cleanAudio, ...(b.dub ? { dub: b.dub } : {}) }
   const { state } = replay(await loadOps(p.id), p.head, p.duration)
   const out: ReturnType<typeof publicRender>[] = []
   for (const t of b.targets) {
@@ -347,7 +454,7 @@ api.post('/projects/:id/renders', requireUser, rateLimit('render', 40, 60 * 60_0
     if (t !== 'main' && !short) throw new OpError(400, `Unknown sequence ${t}.`)
     const rid = id('r_')
     await db.prepare('INSERT INTO renders (id, project_id, user_id, target, title, kind, version, options, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(rid, p.id, req.user.id, t, t === 'main' ? 'Main edit' : short!.title, t === 'main' ? 'main' : 'short', p.head, JSON.stringify(options), now(), now())
+      .run(rid, p.id, req.user.id, t, `${t === 'main' ? 'Main edit' : short!.title}${b.dub ? ` (${b.dub.lang} dub)` : ''}`, t === 'main' ? 'main' : 'short', p.head, JSON.stringify(options), now(), now())
     await enqueue('render', p.id, { renderId: rid }, 2)
     out.push(publicRender((await db.prepare('SELECT * FROM renders WHERE id = ?').get(rid)) as RenderRow))
   }

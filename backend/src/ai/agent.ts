@@ -75,7 +75,9 @@ Reply with ONE JSON object and nothing else, in this shape (leave out or empty a
 Field meanings:
 - answer: when the creator asks a question (what is this about, how long, who says, what should I cut, give me feedback), answer it here in a few helpful sentences, quoting the transcript, and propose no edits unless they also asked for one.
 - Hook check ("rate my hook", "is my opening strong"): judge only the first 10 seconds of the KEPT edit. In answer, give a score like "Hook: 6/10", one sentence on why (does it promise a payoff, is there a slow intro or greeting first), then quote the strongest line from later in the transcript that would make a better opening and say where it is. If the opening has a greeting or throat-clearing, also put those sentences in cutSentences.
-- moments: when they ask to find or jump to something ("where do we talk about X"), list the matching sentences.
+- Meaning check ("read the edited transcript", "did a cut break the meaning"): read only what is KEPT (words not marked ✂). In answer, list each place where a cut leaves a sentence that no longer makes sense, a reference to something that was cut ("as I said", "that one"), or an abrupt jump in topic, with its time and a short quote. If it all reads well, say so in one sentence. Propose no edits.
+- moments: when they ask to find or jump to something ("where do we talk about X"), list the matching sentences. For things that are SEEN rather than said ("where is the laptop on screen", "when does she hold up the mic"), use the "What's on screen" list and give {"at": "1:05", "label": "..."} instead of a sentence.
+- What's on screen: when a "What's on screen" list is given, use it for any visual request. To cut what is seen ("cut whenever he looks away", "remove the parts with the slide"), use cutRanges with the frame times (a frame covers the time until the next one). Lay B-roll over talking heads, never over frames that show something the viewer needs to see (a product, a screen, text on a slide). If no list is given and they ask about visuals, say the frames haven't been analysed yet.
 - removeFillers: true removes every um, uh and "you know" (code finds them precisely).
 - removeRetakes: true removes every sentence marked {earlier take of ...}.
 - shortenPausesOver: a number of seconds (for example 1.5) to shorten every longer pause, or null.
@@ -173,7 +175,11 @@ export function toPlan(ix: MediaIndex, st: TimelineState, log: OpRecord[], input
   const kept = (si: number) => { const S = ix.sentences[si]; return !!S && S.w.some(w => st.v1.some(iv => (w.s + w.e) / 2 >= iv.s && (w.s + w.e) / 2 < iv.e)) }
   const clip = (t: unknown, n: number) => String(t ?? '').trim().slice(0, n)
   if (typeof input.answer === 'string' && input.answer.trim()) plan.answer = input.answer.trim().slice(0, 1500)
-  const moments = arr(input.moments).flatMap((m: any) => { const si = Number(m?.sentence); if (!inShown(si)) { errors.push(`moment S${m?.sentence}: sentence number out of range`); return [] } return [{ at: ix.sentences[si].s, label: clip(m.label, 120) || `S${si}` }] }).slice(0, 12)
+  const moments = arr(input.moments).flatMap((m: any) => {
+    // a moment is a sentence, or a time for things that are seen rather than said
+    if (m?.at != null && m?.sentence == null) { const at = parseTime(String(m.at)); if (at == null || at < 0 || at > ix.duration) { errors.push(`moment at "${m.at}": not a time inside the recording`); return [] } return [{ at, label: clip(m.label, 120) || 'On screen' }] }
+    const si = Number(m?.sentence); if (!inShown(si)) { errors.push(`moment S${m?.sentence}: sentence number out of range`); return [] } return [{ at: ix.sentences[si].s, label: clip(m.label, 120) || `S${si}` }]
+  }).slice(0, 20)
   if (moments.length) plan.moments = moments
   const extras: PlanExtras = {}
   const c = input.captions
@@ -277,18 +283,24 @@ export async function planEdit(ix: MediaIndex, st: TimelineState, log: OpRecord[
     step('Planning the edit with the built-in planner'); step('Checking each edit against the current timeline')
     return { ...base, plan: rulesFallback(ix, st, instruction, prefs) }
   }
-  if (ix.source === 'segments' || !ix.words.length || ix.words.every(w => w.text === '(speech)')) {
+  const noWords = ix.source === 'segments' || !ix.words.length || ix.words.every(w => w.text === '(speech)')
+  // with no words but described frames, the AI can still work from what's on screen
+  if (noWords && !ix.frames?.length) {
     step('No word transcript yet, using the built-in planner')
     return { ...base, plan: rulesFallback(ix, st, instruction, prefs, 'This recording has no word-level transcript yet, so the AI can’t read it.') }
   }
-  const tr = transcriptForModel(ix, st, config.llm.contextWords)
+  if (noWords) step('No words to read, working from what’s on screen')
+  const tr = noWords ? { text: 'Transcript: none. This recording has no word transcript, so use only the What’s on screen list and times (cutRanges, moments with "at"). Do not use sentence numbers.', shownUntil: -1, truncated: false } : transcriptForModel(ix, st, config.llm.contextWords)
   const library = BROLL_LIBRARY.map(a => `${a.id}: ${a.desc} (${(a.dur / 1000).toFixed(1)}s)`).join('\n')
   const au = st.audio ?? { studio: false, music: null, musicVol: 0.5 }
   const sound = `Studio sound is ${au.studio ? 'on' : 'off'}. Music: ${au.music ? `${MUSIC_LIBRARY.find(m => m.id === au.music)?.name ?? au.music} at ${Math.round(au.musicVol * 100)}%` : 'none'}.`
   const fxNow = `Transitions: ${st.fx?.transAll ? `${transitionInfo(st.fx.transAll)?.label} on every cut` : 'plain cuts'}. Colour look: ${lookInfo(st.fx?.look)?.label ?? 'original'}. ${st.texts?.length ? `Text on screen: ${st.texts.map(t => `${t.kind} "${t.text}" at ${fmt(t.at)}`).join(', ')}.` : 'No text on screen.'}`
   const cap = `${sound} ${fxNow} Captions are ${st.cap.on ? `on, style ${st.cap.style}${Object.keys(st.cap.look ?? {}).length ? ` customised (${Object.entries(st.cap.look!).map(([k, v]) => `${k} ${v}`).join(', ')})` : ''}` : 'off'}. ${st.markers.length ? `Chapter markers: ${st.markers.map(m => `${m.label} at ${fmt(m.at)}`).join(', ')}.` : 'No chapter markers yet.'} ${st.shorts.length ? `Shorts already made: ${st.shorts.map(x => `"${x.title}"`).join(', ')}.` : ''}`
+  const fStep = ix.frameStep ?? 4000
+  const frames = ix.frames ?? []; const every = Math.max(1, Math.ceil(frames.length / 240))
+  const seen = frames.length ? `What's on screen (one frame every ${Math.round(fStep * every / 1000)} s):\n${frames.filter((_, i) => i % every === 0).map(f => `[${fmt(f.t)}] ${f.text}`).join('\n')}\n\n` : ''
   const past = history.slice(-8).map(t => `${t.role === 'user' ? 'Creator' : 'You'}: ${t.text.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')
-  const user = `Recording: ${fmt(ix.duration)} long, ${ix.sentences.length} sentences, ${fmt(seqLen(st))} after the current edit.\n${cap}\n\nB-roll library:\n${library}\n\n${tr.text}\n\n${past ? `Earlier in this conversation:\n${past}\n\n` : ''}Instruction from the creator: “${instruction}”\n\nReply with the JSON object only.`
+  const user = `Recording: ${fmt(ix.duration)} long, ${ix.sentences.length} sentences, ${fmt(seqLen(st))} after the current edit.\n${cap}\n\nB-roll library:\n${library}\n\n${seen}${tr.text}\n\n${past ? `Earlier in this conversation:\n${past}\n\n` : ''}Instruction from the creator: “${instruction}”\n\nReply with the JSON object only.`
   const messages = [{ role: 'system' as const, content: systemPrompt(prefs) }, { role: 'user' as const, content: user }]
   const usage = { input: 0, output: 0 }; let llmMs = 0
   let used = { id: config.llm.id as string, label: config.llm.label, model: config.llm.model }

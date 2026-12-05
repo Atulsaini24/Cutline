@@ -9,9 +9,14 @@ import { useSession } from '../lib/session'
 import { quickPlan } from '../../../shared/quick'
 import { LANGUAGES, lookInfo, transitionInfo } from '../../../shared/fx'
 import { INDEX } from '../lib/sample'
+import { activeChanges, describeUndo } from '../../../shared/undo'
+import { similarTo } from '../../../shared/similar'
+import { reviewEdit, type Issue } from '../../../shared/review'
 
 export interface ChatMsg {
-  id: string; role: 'user' | 'agent'; kind?: 'text' | 'working' | 'plan' | 'run' | 'discarded' | 'answer'
+  id: string; role: 'user' | 'agent'; kind?: 'text' | 'working' | 'plan' | 'run' | 'discarded' | 'answer' | 'review'
+  /** the self-check after an edit: what looks wrong, and which of those were fixed */
+  review?: Issue[]; fixed?: string[]
   /** true when the message came from the microphone */
   voice?: boolean
   text?: string; steps?: string[]; plan?: Plan; preview?: boolean; runId?: string; runN?: number; provider?: string
@@ -20,6 +25,12 @@ export interface Snapshot { name: string; v: number; state: TimelineState; at: n
 export type Selection = { kind: 'clip'; s: number; e: number; multi?: Range[] } | { kind: 'broll'; id: string } | null
 
 interface Persisted { log: OpRecord[]; cursor: number; snaps: Snapshot[]; chat: ChatMsg[]; runN: number; opN: number; title: string }
+export interface Member { id: string; name: string; email?: string; role: 'owner' | 'editor' }
+export interface Peer { client: string; id: string; name: string; seq: string; t: number | null; sel: (number | null)[] | null; playing: boolean; ai: { state: string; text: string; t: number | null } | null; at: number }
+/** a shared project: more than one person on it */
+export const isShared = (s: { members: Member[] }) => s.members.length > 1
+export const peerColor = (id: string) => `hsl(${[...id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7)} 75% 62%)`
+
 interface EditorStore extends Persisted {
   projectId: string | null
   status: 'idle' | 'loading' | 'ready' | 'error'
@@ -32,6 +43,17 @@ interface EditorStore extends Persisted {
   selWords: { a: number; b: number } | null
   hlRun: string | null
   busy: boolean
+  /** bumps when frame notes (what's on screen) arrive for the open project */
+  visionRev: number
+  /** the project is open while processing continues: what step, how far, and how far the transcript reaches */
+  processing: { step: string; progress: number; upto: number } | null
+  /** shared projects: the people on it, who is here now (one entry per open window), and the AI's cursor */
+  members: Member[]
+  me: string | null
+  peers: Record<string, Peer>
+  aiCursor: { t: number; label: string } | null
+  walkAi: (records: OpRecord[]) => void
+  setMembers: (m: Member[]) => void
   syncing: number
   marks: { in: number | null; out: number | null }
   ranges: () => Range[]
@@ -59,6 +81,9 @@ interface EditorStore extends Persisted {
   togglePreview: (msgId: string) => void
   togglePlanItem: (msgId: string, idx: number) => void
   revertRun: (runId: string) => void
+  /** check the edit for mistakes; posts a review card in the chat. Returns how many issues it found */
+  reviewNow: (why?: 'after-run' | 'asked') => number
+  fixIssues: (msgId: string, ids: string[]) => void
   saveSnapshot: (name: string) => void
   restoreSnapshot: (i: number) => void
   reset: (title?: string) => void
@@ -114,7 +139,7 @@ export const useEditor = create<EditorStore>((set, get) => {
     projectId: null, status: 'ready', loadError: null,
     media: { proxy: null, poster: null, synthetic: true },
     tl: r0.state, reverted: r0.reverted,
-    seq: 'main', sel: null, selWords: null, hlRun: null, busy: false, syncing: 0,
+    seq: 'main', sel: null, selWords: null, hlRun: null, busy: false, syncing: 0, visionRev: 0, processing: null, members: [], me: null, peers: {}, aiCursor: null,
     marks: { in: null, out: null },
 
     ranges: () => { const s = get(); if (s.seq === 'main') return s.tl.v1; return s.tl.shorts.find(x => x.id === s.seq)?.ranges ?? s.tl.v1 },
@@ -123,21 +148,24 @@ export const useEditor = create<EditorStore>((set, get) => {
       unsubWs?.(); unsubWs = null
       loadIndex(SAMPLE_RAW)
       const d = loadDemo()
-      set({ ...d, projectId: null, status: 'ready', loadError: null, media: { proxy: null, poster: null, synthetic: true }, seq: 'main', sel: null, selWords: null, hlRun: null, busy: false, marks: { in: null, out: null } })
+      set({ ...d, projectId: null, status: 'ready', loadError: null, members: [], me: null, peers: {}, aiCursor: null, processing: null, media: { proxy: null, poster: null, synthetic: true }, seq: 'main', sel: null, selWords: null, hlRun: null, busy: false, marks: { in: null, out: null } })
       recompute()
     },
     openRemote: async (id) => {
       const first = get().projectId !== id
-      if (first) set({ status: 'loading', loadError: null, projectId: id })
+      if (first) set({ status: 'loading', loadError: null, projectId: id, members: [], peers: {}, aiCursor: null })
       try {
         const d = await req(`GET`, `/projects/${id}`)
         if (!d.index) { set({ status: 'error', loadError: d.project.status === 'failed' ? (d.project.error ?? 'Indexing failed.') : 'This project is still being indexed.' }); return }
         loadIndex(d.index)
+        const mem = await req('GET', `/projects/${id}/members`).catch(() => null)
+        if (mem) set({ members: mem.members, me: mem.you })
+        const processing = d.project.status !== 'ready' && d.project.status !== 'failed' ? { step: d.project.job?.step ?? 'processing', progress: d.project.job?.progress ?? 0, upto: d.index.partial?.upto ?? 0 } : null
         serverHead = d.head
         let local = { chat: [] as ChatMsg[], runN: 0 }
         try { local = fixChat(JSON.parse(localStorage.getItem(chatKey(id)) || '{"chat":[],"runN":0}')) } catch { /* ignore */ }
         const runN = Math.max(local.runN, ...d.ops.map((o: OpRecord) => Number(o.runId?.replace(/\D/g, '') || 0)))
-        set({ projectId: id, title: d.project.title, log: d.ops, cursor: d.head, snaps: d.snapshots, opN: d.ops.length, chat: first ? local.chat : get().chat, runN, status: 'ready',
+        set({ projectId: id, title: d.project.title, log: d.ops, cursor: d.head, snaps: d.snapshots, opN: d.ops.length, chat: first ? local.chat : get().chat, runN, status: 'ready', processing,
           media: { proxy: d.media.proxy, poster: d.media.poster, synthetic: d.project.synthetic }, ...(first ? { seq: 'main', sel: null, selWords: null, hlRun: null, marks: { in: null, out: null } } : {}) })
         recompute()
         // a brand-new project starts with the caption style chosen in Settings
@@ -146,8 +174,34 @@ export const useEditor = create<EditorStore>((set, get) => {
         if (first) {
           subscribe(id); unsubWs?.()
           unsubWs = onEvent(m => {
-            if (m.projectId !== get().projectId || m.clientId === clientId) return
-            if (m.type === 'ops' || m.type === 'head') { toast('Updated from another window'); get().openRemote(id) }
+            if (m.projectId !== get().projectId) return
+            // the vision pass finished: what's on screen becomes searchable without reloading
+            if (m.type === 'frames') { INDEX.frames = m.frames; INDEX.frameStep = m.step; set({ visionRev: get().visionRev + 1 }); toast.success('Frames analysed', { description: 'Search what’s on screen in Media, or ask the AI about it.' }); return }
+            // still processing: progress, then the transcript filling in, then done
+            if (m.type === 'job' && m.job?.type === 'ingest' && get().processing) { set({ processing: { ...get().processing!, step: m.job.step ?? 'processing', progress: m.job.progress ?? 0 } }); return }
+            if (m.type === 'index') {
+              void req('GET', `/projects/${id}`).then(d => {
+                if (get().projectId !== id || !d.index) return
+                loadIndex(d.index)
+                recompute({ processing: m.partial ? { ...(get().processing ?? { step: 'transcript', progress: 0 }), upto: m.upto ?? 0 } : null })
+                if (!m.partial) toast.success('Processing finished', { description: 'The full transcript is in. Everything you edited meanwhile is kept.' })
+              }).catch(() => {})
+              return
+            }
+            if (m.type === 'project' && m.fields?.status === 'failed') { set({ processing: null }); toast.error('Processing failed', { description: m.fields.error ?? undefined }); return }
+            // people on a shared project: cursors, arrivals, leaving
+            if (m.type === 'presence') { if (m.client !== clientId) set({ peers: { ...get().peers, [m.client]: { ...m.user, client: m.client, seq: m.seq, t: m.t, sel: m.sel, playing: m.playing, ai: m.ai, at: Date.now() } } }); return }
+            if (m.type === 'presence-leave') { const ps = { ...get().peers }; for (const k of Object.keys(ps)) if (ps[k].id === m.user.id && (!m.client || k === m.client)) delete ps[k]; set({ peers: ps }); return }
+            if (m.type === 'members') {
+              if (m.removed && m.removed === get().me) { set({ status: 'error', loadError: 'You were removed from this project.' }); return }
+              set({ members: m.members }); return
+            }
+            if (m.clientId === clientId) return
+            if (m.type === 'ops' || m.type === 'head') {
+              const who = m.by && m.by.id !== get().me ? m.by.name : null
+              toast(who ? `${who}: ${m.records?.[0]?.label ?? 'edited'}${m.records?.length > 1 ? ` (+${m.records.length - 1})` : ''}` : 'Updated from another window')
+              void get().openRemote(id).then(() => { if (m.records?.some((r: OpRecord) => r.author === 'agent')) get().walkAi(m.records) })
+            }
           })
         }
       } catch (e) { set({ status: 'error', loadError: (e as Error).message }) }
@@ -160,7 +214,30 @@ export const useEditor = create<EditorStore>((set, get) => {
       let opN = s.opN
       ops.forEach(o => { opN++; log.push({ ...o, id: 'op' + opN + uid(), version: log.length + 1, at: Date.now() } as OpRecord) })
       recompute({ log, cursor: log.length, opN })
-      if (!opts?.silent && ops.length === 1 && ops[0].author === 'user') toast(ops[0].label, { action: { label: 'Undo', onClick: () => get().undo() }, duration: 2600 })
+      if (!opts?.silent && ops.length === 1 && ops[0].author === 'user') {
+        const o = ops[0]
+        // "do more like this": a cut by hand looks for the same kind of moment elsewhere
+        const like = o.type === 'cut' && !o.runId && s.seq === 'main' && INDEX ? similarTo(o.p, INDEX, get().tl.v1) : null
+        if (like && like.ranges.length) {
+          const n = like.ranges.length
+          toast(o.label, { description: `Found ${n} ${like.label}.`, duration: 9000, cancel: { label: 'Undo', onClick: () => get().undo() },
+            action: { label: `Cut ${n} more`, onClick: () => { const runId = 'like' + Date.now().toString(36); get().commit(like.ranges.map(r => ({ type: 'cut', author: 'user', runId, label: `More like this: ${like.label}`, p: r }) as NewOp), { silent: true }); toast.success(`Cut ${n} more like it`, { description: 'One undo brings them all back.', action: { label: 'Undo', onClick: () => get().undo() } }) } } })
+        } else if (like?.kind === 'ai' && like.example.split(' ').length >= 4) {
+          toast(o.label, { description: 'Want the AI to find more moments like this one?', duration: 7000, cancel: { label: 'Undo', onClick: () => get().undo() },
+            action: { label: 'Find more like this', onClick: () => get().send(`Find more moments like the one I just cut (“${like.example}”) and cut them too`) } })
+        } else toast(o.label, { action: { label: 'Undo', onClick: () => get().undo() }, duration: 2600 })
+      }
+      if (s.projectId && isShared(s)) {
+        // shared: append after whatever the others did meanwhile; if they did something, reload to see it
+        const pid = s.projectId
+        remote(ops[0].label, async () => {
+          const r = await req('POST', `/projects/${pid}/ops`, { baseHead: before.cursor, ops, clientId, rebase: true })
+          if (r.head !== before.cursor + ops.length) { serverHead = r.head; await get().openRemote(pid); return }
+          serverHead = r.head
+          const cur = get(); set({ log: cur.log.map(o => r.records.find((x: OpRecord) => x.version === o.version) ?? o) })
+        })
+        return
+      }
       if (s.projectId) remote(ops[0].label, async () => {
         const base = serverHead
         if (base !== before.cursor) await req('PATCH', `/projects/${s.projectId}/head`, { head: before.cursor, clientId })
@@ -173,6 +250,14 @@ export const useEditor = create<EditorStore>((set, get) => {
     },
     undo: () => {
       const s = get(); if (!s.cursor) return
+      if (s.projectId && isShared(s)) {
+        // shared: take back your own latest change with a revert, so nobody else's work is touched
+        const mine = activeChanges(s.log, s.cursor).find(c => c.ids.every(i => { const o = s.log.find(x => x.id === i); return !o?.by || o.by === s.me }))
+        if (!mine) { toast('Nothing of yours to undo'); return }
+        get().commit([mine.runId ? { type: 'revertRun', author: 'user', runId: null, label: `Took back: ${mine.label}`, p: { runId: mine.runId } } as NewOp : { type: 'revertOps', author: 'user', runId: null, label: `Took back: ${mine.label}`, p: { ids: mine.ids } } as NewOp], { silent: true })
+        toast(`Undid your change: ${mine.label}`, { description: 'Other people’s edits stay as they are.' })
+        return
+      }
       let c = s.cursor; const last = s.log[c - 1]
       if (last.runId) { while (c > 0 && s.log[c - 1].runId === last.runId) c--; toast('Undid the whole AI run', { description: 'Redo brings every edit back.', action: { label: 'Redo', onClick: () => get().redo() } }) }
       else { c--; toast(`Undid: ${last.label}`, { action: { label: 'Redo', onClick: () => get().redo() } }) }
@@ -180,6 +265,7 @@ export const useEditor = create<EditorStore>((set, get) => {
     },
     redo: () => {
       const s = get(); if (s.cursor >= s.log.length) return
+      if (isShared(s)) { toast('Redo isn’t available in a shared project', { description: 'Undo there takes back your change as a new edit, so the history keeps everyone’s work.' }); return }
       let c = s.cursor; const nx = s.log[c]
       if (nx.runId) { while (c < s.log.length && s.log[c].runId === nx.runId) c++ } else c++
       toast(`Redid: ${nx.runId ? 'AI run' : nx.label}`)
@@ -198,8 +284,8 @@ export const useEditor = create<EditorStore>((set, get) => {
       const ops: NewOp[] = []
       let acc = 0
       for (const iv of r) {
-        const d = iv.e - iv.s; const x = Math.max(a, acc), y = Math.min(b, acc + d)
-        if (y - x > 20) ops.push({ type: 'cut', author: 'user', label, p: { s: Math.round(iv.s + x - acc), e: Math.round(iv.s + y - acc) } })
+        const sp = iv.speed ?? 1; const d = (iv.e - iv.s) / sp; const x = Math.max(a, acc), y = Math.min(b, acc + d)
+        if (y - x > 20) ops.push({ type: 'cut', author: 'user', label, p: { s: Math.round(iv.s + (x - acc) * sp), e: Math.round(iv.s + (y - acc) * sp) } })
         acc += d
       }
       if (ops.length) get().commit(ops)
@@ -245,6 +331,18 @@ export const useEditor = create<EditorStore>((set, get) => {
       if ((lang || backToOriginal) && text.length < 80) {
         updateMsg(id, { steps: [lang ? `Translating every caption line into ${lang}` : 'Switching captions back'] })
         get().translateCaptions(lang ?? null).then(ok => { set({ busy: false }); updateMsg(id, { kind: 'text', text: ok ? (lang ? `Done: captions are now in ${lang}, in the player and in the export. Fix any line in the Captions tab, or say “captions back in English”.` : 'Done: captions are back in the original language.') : 'I couldn’t translate the captions just now. Try again in a moment.' }) })
+        return
+      }
+      // "check my edit": the self-check, on demand
+      if (/^(?:please\s+)?(?:check|review|proofread|qc|look over)\s+(?:my|the|this)\s+(?:edit|cut|video)\b|\bany (?:mistakes|problems|issues)\b/i.test(text) && text.length < 80) {
+        set({ busy: false, chat: get().chat.filter(m => m.id !== id) }); get().reviewNow('asked'); return
+      }
+      // "undo the music change but keep the cuts": take back one change, keep everything after it
+      const du = describeUndo(text, s.log, s.cursor)
+      if (du) {
+        set({ busy: false })
+        if ('error' in du) { updateMsg(id, { kind: 'text', text: du.error + ' Plain “undo” takes back the last step.' }); return }
+        get().commit(du.ops, { silent: true }); updateMsg(id, { kind: 'text', text: du.said + ' Press undo to bring it back.' })
         return
       }
       // "apply my brand", "use my brand kit"
@@ -316,7 +414,40 @@ export const useEditor = create<EditorStore>((set, get) => {
       if (!ops.length) { toast('Nothing selected to apply'); return }
       set({ runN, chat: s.chat.map(x => x.id === msgId ? { ...x, kind: 'run', runId, runN } : x) })
       get().commit(ops, { silent: true })
+      get().walkAi(get().log.slice(-ops.length))
       toast.success(`Applied ${ops.length} edits as run ${runN}`, { description: 'One undo reverts all of them.', action: { label: 'Undo', onClick: () => get().undo() } })
+      // then read the result back and say if anything looks like a mistake
+      setTimeout(() => get().reviewNow('after-run'), 350)
+    },
+    walkAi: (records) => {
+      // the AI as a visible collaborator: its cursor visits each place it changed, in order
+      const v1 = get().tl.v1; const spots: { t: number; label: string }[] = []
+      for (const r of records) {
+        const p: any = (r as any).p ?? {}; const src = typeof p.s === 'number' ? p.s : typeof p.at === 'number' ? p.at : typeof p.anchor === 'number' ? p.anchor : null
+        if (src == null) continue
+        const t = srcToTl(v1, src); if (!spots.length || Math.abs(spots[spots.length - 1].t - t) > 300) spots.push({ t, label: r.label })
+      }
+      if (!spots.length) return
+      const steps = spots.slice(0, 24)
+      steps.forEach((sp, i) => setTimeout(() => set({ aiCursor: sp }), i * 380))
+      setTimeout(() => { if (get().aiCursor === steps[steps.length - 1]) set({ aiCursor: null }) }, steps.length * 380 + 1600)
+    },
+    setMembers: (members) => set({ members }),
+    reviewNow: (why = 'asked') => {
+      const s = get(); if (s.seq !== 'main' || !INDEX) return 0
+      const issues = reviewEdit(INDEX, s.tl)
+      if (!issues.length && why === 'after-run') return 0
+      const text = issues.length ? `I checked the result and found ${issues.length} thing${issues.length > 1 ? 's' : ''} worth fixing.` : 'I checked the edit: no half-words, flash frames, long silences, volume jumps or covered moments. It looks clean.'
+      set({ chat: [...get().chat, { id: uid(), role: 'agent', kind: issues.length ? 'review' : 'text', text, review: issues, fixed: [] }] }); persist()
+      return issues.length
+    },
+    fixIssues: (msgId, ids) => {
+      const m = get().chat.find(x => x.id === msgId); if (!m?.review) return
+      const todo = m.review.filter(i => ids.includes(i.id) && i.fix && !m.fixed?.includes(i.id)); if (!todo.length) return
+      const runId = 'fix' + Date.now().toString(36)
+      get().commit(todo.flatMap(i => i.fix!.ops.map(o => ({ ...o, author: 'agent', runId }) as NewOp)), { silent: true })
+      updateMsg(msgId, { fixed: [...(m.fixed ?? []), ...todo.map(i => i.id)] })
+      toast.success(todo.length > 1 ? `Fixed ${todo.length} things` : `Fixed: ${todo[0].title}`, { action: { label: 'Undo', onClick: () => get().undo() } })
     },
     discardPlan: (msgId) => updateMsg(msgId, { kind: 'discarded' }),
     togglePreview: (msgId) => { const m = get().chat.find(x => x.id === msgId); updateMsg(msgId, { preview: !m?.preview }) },

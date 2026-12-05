@@ -35,6 +35,7 @@ function useIdeas(): Idea[] {
     if (!tl.shorts.length) out.push({ text: 'Make three Shorts' })
     if (!tl.markers.length) out.push({ text: 'Add chapters' })
     if (localStorage.getItem('cutline-brand')) out.unshift({ text: 'Apply my brand', why: 'saved look' })
+    if (tl.v1.length > 1) out.push({ text: 'Check my edit', why: 'mistakes' })
     out.push({ text: 'Rate my hook', why: 'first 10 seconds' })
     out.push({ text: 'What would you cut?' })
     return out.slice(0, 9)
@@ -42,8 +43,8 @@ function useIdeas(): Idea[] {
 }
 
 const CAN: { icon: JSX.Element; title: string; examples: string[] }[] = [
-  { icon: <Scissors size={14} />, title: 'Cut and tighten', examples: ['Cut that', 'Remove the ums and uhs', 'Cut the false starts', 'Shorten every pause over 1 second', 'Cut 0:20 to 0:35', 'Remove every “basically”', 'Keep it under 90 seconds'] },
-  { icon: <MessageCircleQuestion size={14} />, title: 'Ask about the video', examples: ['What is this video about?', 'Where do they talk about the mic?', 'What would you cut?', 'Rate my hook', 'Give me feedback on the opening'] },
+  { icon: <Scissors size={14} />, title: 'Cut and tighten', examples: ['Cut that', 'Check my edit', 'Undo the music but keep the cuts', 'Remove the ums and uhs', 'Cut the false starts', 'Shorten every pause over 1 second', 'Cut 0:20 to 0:35', 'Remove every “basically”', 'Keep it under 90 seconds'] },
+  { icon: <MessageCircleQuestion size={14} />, title: 'Ask about the video', examples: ['What is this video about?', 'Where do they talk about the mic?', 'When are they smiling on screen?', 'What would you cut?', 'Rate my hook', 'Give me feedback on the opening'] },
   { icon: <Captions size={14} />, title: 'Captions', examples: ['Pop captions in yellow', 'Karaoke captions', 'Neon captions at the top', 'Captions in capitals, one word at a time', 'Turn off captions'] },
   { icon: <Blend size={14} />, title: 'Transitions and colour', examples: ['Add dissolves at every cut', 'Zoom transitions', 'Flash transitions', 'Make it cinematic', 'Warm colour look', 'Black and white'] },
   { icon: <Type size={14} />, title: 'Text on screen', examples: ['Add a title “Home studio on a budget” at the start', 'Add a lower third for Maya as the host', 'Add a callout for the best tip', 'Apply my brand'] },
@@ -51,7 +52,7 @@ const CAN: { icon: JSX.Element; title: string; examples: string[] }[] = [
   { icon: <Film size={14} />, title: 'Shorts, B-roll and publishing', examples: ['Make three Shorts', 'Add B-roll where it fits', 'Add chapters', 'Get it ready for YouTube'] },
 ]
 const CANT: [string, string][] = [
-  ['Generate new footage or images', 'Add B-roll from the library, or a title card'],
+  ['Generate new footage or images', 'Add B-roll from the library or stock search, or a title card'],
   ['Change what someone says in the audio, or clone a voice', 'Cut the line, or fix the caption text'],
   ['Remove a background or track objects', 'Reframe Shorts to the speaker automatically'],
   ['Mix several camera angles', 'One recording per project; cut between its moments'],

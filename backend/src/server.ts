@@ -7,11 +7,12 @@ import { fileURLToPath } from 'node:url'
 import { config } from './config'
 import { db, initDb, isPostgres } from './db'
 import { api } from './routes/api'
-import { attachRealtime } from './realtime'
-import { startQueue } from './jobs/queue'
+import { attachRealtime, startRelay } from './realtime'
+import { startQueue, stopQueue } from './jobs/queue'
 import { securityHeaders } from './security'
 import { localWhisperAvailable } from './ai/transcribe'
 import './jobs/ingest'
+import './jobs/style'
 import { sweepStorage } from './jobs/render'
 import { seed } from './seed'
 
@@ -41,7 +42,8 @@ const server = http.createServer(app)
 attachRealtime(server)
 await initDb()
 await seed()
-await startQueue()
+await startQueue('web')
+await startRelay()
 setInterval(() => { void sweepStorage().catch(e => console.error('[sweep]', e.message)) }, 60 * 60_000).unref()
 void sweepStorage().catch(() => {})
 
@@ -62,7 +64,7 @@ server.listen(config.port, async () => {
 
 const shutdown = (sig: string) => {
   console.log(`\n${sig}: shutting down`)
-  server.close(); void db.close().finally(() => process.exit(0))
+  server.close(); void stopQueue().catch(() => 0).then(() => db.close()).finally(() => process.exit(0))
   setTimeout(() => process.exit(0), 3000).unref()
 }
 process.on('SIGINT', () => shutdown('SIGINT'))

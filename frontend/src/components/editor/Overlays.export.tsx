@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
-import { Check, Download, ExternalLink } from 'lucide-react'
+import { Check, Download, ExternalLink, Languages } from 'lucide-react'
 import { toast } from 'sonner'
 import { useEditor } from '../../store/editor'
 import { seqDur } from '../../lib/timeline'
@@ -9,6 +9,7 @@ import { mediaUrl, onEvent, req } from '../../lib/api'
 import { Button } from '../ui'
 import { useSession } from '../../lib/session'
 import clsx from 'clsx'
+import { LANGUAGES } from '../../../../shared/fx'
 
 interface Job { id: string; name: string; desc: string; on: boolean; segs: number[]; renderId?: string; status?: string; note?: string | null; error?: string | null }
 export function ExportBody({ onClose }: { onClose: () => void }) {
@@ -19,12 +20,15 @@ export function ExportBody({ onClose }: { onClose: () => void }) {
   const prefs = useSession(s => s.user?.settings) ?? {}
   const [res, setRes] = useState<string>(prefs.resolution === '4k' ? '2160' : prefs.resolution ?? '1080')
   const [cleanAudio, setCleanAudio] = useState<boolean>(!!prefs.cleanAudio)
+  const { dub: dubOn, voices } = useSession(s => ({ dub: s.dub, voices: s.voices }))
+  const [dubLang, setDubLang] = useState<string>('')
+  const [dubVoice, setDubVoice] = useState<string>('Kore')
   const timer = useRef<ReturnType<typeof setInterval>>()
   useEffect(() => () => clearInterval(timer.current), [])
 
   const startRemote = async (active: Job[]) => {
     if (syncing) await new Promise(r => setTimeout(r, 700))
-    const r = await req('POST', `/projects/${projectId}/renders`, { targets: active.map(j => j.id), resolution: res, cleanAudio })
+    const r = await req('POST', `/projects/${projectId}/renders`, { targets: active.map(j => j.id), resolution: res, cleanAudio, ...(dubLang ? { dub: { lang: dubLang, voice: dubVoice } } : {}) })
     const withIds = active.map((j, i) => ({ ...j, renderId: r.renders[i].id, status: 'queued' }))
     setJobs(withIds); setPhase('run')
     const off = onEvent(m => {
@@ -103,6 +107,22 @@ export function ExportBody({ onClose }: { onClose: () => void }) {
             <input type="checkbox" checked={cleanAudio} onChange={e => setCleanAudio(e.target.checked)} className="mt-0.5 w-4 h-4 accent-accent-400" />
             <span><span className="text-[13.5px] font-semibold">Clean up audio</span><span className="block text-[12px] text-fog-400">Reduce hiss and level loudness for YouTube and Shorts. Never upscales video.</span></span>
           </label>
+          {projectId && <div className="flex items-start gap-3">
+            <Languages size={16} className="mt-0.5 text-fog-400 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <span className="text-[13.5px] font-semibold">Dubbed version</span>
+              <span className="block text-[12px] text-fog-400">{dubOn ? 'Translates every line and speaks it with a synthetic voice, fitted to the timing. The original stays faintly underneath, and captions follow the dub.' : 'Add a free GEMINI_API_KEY to backend/.env to make dubbed versions.'}</span>
+              {dubOn && <div className="mt-2 flex flex-wrap gap-2">
+                <select aria-label="Dub language" value={dubLang} onChange={e => setDubLang(e.target.value)} className="h-8 rounded-md bg-ink-800 border border-ink-700 px-2 text-[12.5px]">
+                  <option value="">No dub (original voice)</option>
+                  {LANGUAGES.map(l => <option key={l} value={l}>{l}</option>)}
+                </select>
+                {dubLang && <select aria-label="Voice" value={dubVoice} onChange={e => setDubVoice(e.target.value)} className="h-8 rounded-md bg-ink-800 border border-ink-700 px-2 text-[12.5px]">
+                  {voices.map(v => <option key={v.id} value={v.id}>{v.label}</option>)}
+                </select>}
+              </div>}
+            </div>
+          </div>}
         </div>
       )}
       <div className="mt-6 flex justify-end gap-2">

@@ -5,7 +5,7 @@ import { drawCue, drawText, drawTransition, finishLook, lookFilter } from '../..
 import { captionCues, cueAt, resolveLook, seamTransitions } from '../../../../shared/fx'
 import { amp, INDEX, isSample, SENTS, sentAt, speaker, wordAt } from '../../lib/sample'
 import clsx from 'clsx'
-import { route, setStudio, stopAll, syncMusic } from '../../lib/audio'
+import { route, setStudio, stopAll, syncExtras, syncMusic } from '../../lib/audio'
 import { keptIn, srcToTl, tlToSrc } from '../../lib/timeline'
 import { mediaUrl } from '../../lib/api'
 import { BROLL_LIBRARY } from '../../../../shared/sample'
@@ -144,10 +144,12 @@ export default function Preview() {
       const live = pb.playing && pb.skim === null
       const t = pb.skim !== null && !pb.playing ? pb.skim : pb.t
       const src = tlToSrc(r, t)
+      // a clip at a changed speed plays its source faster or slower
+      const sp = r.find(x => src >= x.s && src < x.e)?.speed ?? 1
       let br: { asset: string; at: number } | null = null
       if (!vertical) for (const b of st.tl.broll) { const a = srcToTl(r, b.anchor); if (t >= a && t < a + b.dur) br = { asset: b.asset, at: t - a } }
       const s = sentAt(src)
-      if (voice) sync(voice, src, live, pb.rate, false)
+      if (voice) sync(voice, src, live, pb.rate * sp, false)
       // sound: the program audio goes through Studio sound once playback has started (a click allows audio),
       // and the music bed ducks while anyone is speaking
       const mix = st.tl.audio
@@ -155,6 +157,8 @@ export default function Preview() {
       setStudio(!!mix?.studio)
       const speaking = INDEX.source === 'segments' ? amp(src) > 0.3 : !!(wordAt(src) || wordAt(src + 150))
       syncMusic(mix?.music ?? null, t, live, speaking, mix?.musicVol ?? 0.5, pb.rate)
+      const pid = st.projectId
+      syncExtras(pid && !vertical ? (st.tl.audioClips ?? []).filter(c => keptIn(r, c.anchor)).map(c => ({ id: c.id, url: mediaUrl(`/projects/${pid}/audio/${c.asset}`), at: srcToTl(r, c.anchor), dur: c.dur, vol: c.vol })) : [], t, live, pb.rate)
       if (br) {
         const bv = clip(brollSrc(br.asset)); sync(bv, br.at, live, pb.rate, true); main.pause()
         ctx.filter = lookFilter(grade); painted = bv.readyState >= 2 && cover(ctx, bv, W, H); ctx.filter = 'none'
@@ -162,7 +166,7 @@ export default function Preview() {
       } else {
         pool.current.forEach(v => { if (v !== main && v !== voice && !v.paused) v.pause() })
         main.muted = demo
-        sync(main, src, live, pb.rate, demo)
+        sync(main, src, live, pb.rate * sp, demo)
         // Shorts follow the action: one steady crop per clip, the same one the export uses (shared/reframe.ts)
         const iv = vertical && !demo ? r.find(x => src >= x.s && src < x.e) : undefined
         const cx = vertical ? (demo ? SPK_X[s.spk] ?? .5 : iv ? focusFor(INDEX?.focus, iv.s, iv.e) : .5) : .5

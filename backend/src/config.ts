@@ -86,6 +86,8 @@ export const config = {
   },
   renderWorkers: Math.max(1, num('RENDER_WORKERS', 3)),
   jobConcurrency: Math.max(1, num('JOB_CONCURRENCY', 2)),
+  /** false: this web process only serves the API and leaves every job to separate workers (npm run worker). */
+  runJobs: (process.env.RUN_JOBS ?? 'true') !== 'false',
   renderTtlDays: Math.max(1, num('RENDER_TTL_DAYS', 7)),
   /** free stock footage search for B-roll (https://www.pexels.com/api/); off without a key */
   pexelsKey: env('PEXELS_API_KEY'),

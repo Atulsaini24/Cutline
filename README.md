@@ -113,6 +113,54 @@ In production, set `NODE_ENV=production` and a long random `JWT_SECRET`; the ser
 
 Note: the Dockerfile and compose file were written carefully but not built in the environment where they were written. If the build fails, check the log.
 
+## Workers, failover and benchmarks
+
+Uploads, frame analysis and renders run as jobs in a queue kept in the database. The web server works jobs itself
+by default. For more capacity, start separate workers on this machine or others that share the same
+`DATABASE_URL` and `STORAGE_DIR`:
+
+```
+cd backend
+npm run worker
+```
+
+Set `RUN_JOBS=false` on the web server to leave every job to workers.
+
+- **One worker per job.** A job is claimed with a single atomic `UPDATE`, so two workers never run the same one.
+- **Crash recovery.** Every worker heartbeats every 3 s, for itself and for each job it holds.
+  - If a worker on the same machine dies, its jobs go back in the queue within about 3 s.
+  - On another machine, recovery waits for the heartbeat to go stale (20 s).
+  - Retries back off exponentially, and a job fails for good after its attempt limit.
+- **Renders resume.** A render is split into 15 s segments. A retried render keeps the segments that already
+  finished and renders only the rest.
+- **Clean shutdown.** Ctrl+C or SIGTERM hands running jobs back to the queue at once.
+- **Live progress.** Workers write their events to a table, and the web server relays them to the browser.
+  Progress still streams live when the work happens in another process.
+- **Status page.** **System status** in the app shows:
+  - each worker, its load, and when it last checked in;
+  - queue depth;
+  - per-job-type median and p95 run times, and p95 wait, over the last 24 hours.
+
+Two scripts check this on a throwaway local cluster: a fresh SQLite database in a temp folder, with AI keys blanked.
+
+- `npx tsx src/dev/chaos.ts` starts two workers, kills (SIGKILL) whichever one is rendering, and checks that
+  the other resumes the render from its finished segments.
+- `npm run bench` measures ingest time, render throughput with 1, 2 and 4 workers, and failover time.
+
+Results on an 11th Gen Intel i5-11300H laptop (4 cores, 8 threads, 16 GB RAM, Windows):
+
+| Benchmark | Result |
+|---|---|
+| Ingest, 60 s 720p clip | 9.9 s, median of 3 |
+| 6 × 60 s exports (720p), 1 worker | 39.9 s in total, 9.0 min of video rendered per minute, each job: median 6.7 s, p95 7.2 s |
+| 6 × 60 s exports (720p), 2 workers | 42.2 s in total, 8.5 min of video per minute |
+| 6 × 60 s exports (720p), 4 workers | 38.6 s in total, 9.3 min of video per minute |
+| Worker killed mid-render | picked up by another worker in 0.3 s; render finished 5.1 s later, reusing the finished segments |
+
+On a single 4-core laptop, one worker already keeps every core busy, because it renders 3 segments in parallel.
+More workers on the same machine therefore add no throughput; each job just takes longer. Extra workers pay off
+on extra machines, or for isolation, since a crash takes down only one worker.
+
 ## Troubleshooting
 
 | Problem | Fix |

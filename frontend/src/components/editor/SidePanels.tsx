@@ -8,6 +8,8 @@ import clsx from 'clsx'
 import { useEditor, usePlayback } from '../../store/editor'
 import { BROLL, SENTS, SRC_DUR, STATS } from '../../lib/sample'
 import { keptIn, srcToTl, tlToSrc, type CaptionStyle, type OpRecord } from '../../lib/timeline'
+import { OnScreen } from './OnScreen'
+import { StyleMatch } from './StyleMatch'
 import { BROLL_CLIP, DEMO_MAIN, poster, rememberStock, type StockMeta } from './Preview'
 import { isSample } from '../../lib/sample'
 import { fmtShort, secs } from '../../lib/format'
@@ -174,6 +176,8 @@ export function MediaPanel() {
           <div className="min-w-0"><div className="text-[13.5px] font-semibold truncate">{title}</div><div className="text-[12px] text-fog-400">{fmtShort(SRC_DUR)}, 1920×1080, 29.97 fps</div><div className="mt-1"><Pill tone="ok">Indexed</Pill></div></div>
         </div>
       </section>
+      <OnScreen />
+      <StyleMatch />
       <section>
         <h3 className="text-[13px] font-semibold mb-2">What indexing found</h3>
         <div className="grid grid-cols-3 gap-2">

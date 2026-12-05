@@ -8,7 +8,8 @@ export type LlmErrorKind = 'rate_limit' | 'too_large' | 'auth' | 'unreachable' |
 export class LlmError extends Error {
   constructor(message: string, public kind: LlmErrorKind, public status?: number) { super(message) }
 }
-export interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string }
+export type ChatPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
+export interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string | ChatPart[] }
 export interface LlmResult { data: any; text: string; usage: { input: number; output: number } | null; ms: number; provider: { id: string; label: string; model: string } }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -85,10 +86,13 @@ async function ollama(p: LlmProvider, messages: ChatMsg[], maxTokens: number, si
 
 /** Send a chat and parse the reply as JSON. When the main provider is busy, rate-limited or down, waits
  *  once briefly and then tries the other free providers that have a key. Throws the main provider's error. */
-export async function chatJSON(messages: ChatMsg[], opts: { maxTokens?: number } = {}): Promise<LlmResult> {
+export async function chatJSON(messages: ChatMsg[], opts: { maxTokens?: number; vision?: boolean } = {}): Promise<LlmResult> {
   if (config.llm.id === 'none') throw new LlmError('No AI provider is configured.', 'auth')
   let first: unknown = null
-  const chain = [config.llm, config.llm, ...llmBackups]
+  // pictures go only to providers whose default model can see them (Gemini)
+  const all = [config.llm, config.llm, ...llmBackups]
+  const chain = opts.vision ? all.filter(p => p.id === 'gemini') : all
+  if (!chain.length) throw new LlmError('Looking at video frames needs a GEMINI_API_KEY.', 'auth')
   for (let k = 0; k < chain.length; k++) {
     const p = chain[k]
     // a busy provider (5xx) gets one more try after a short wait; anything else moves straight on
@@ -102,7 +106,7 @@ export async function chatJSON(messages: ChatMsg[], opts: { maxTokens?: number }
   throw first
 }
 
-async function chatOnce(p: LlmProvider, messages: ChatMsg[], opts: { maxTokens?: number }): Promise<LlmResult> {
+async function chatOnce(p: LlmProvider, messages: ChatMsg[], opts: { maxTokens?: number; vision?: boolean }): Promise<LlmResult> {
   if (p.id !== 'ollama' && p.id !== 'custom' && !p.apiKey) throw new LlmError(`Set ${p.id.toUpperCase()}_API_KEY in backend/.env.`, 'auth')
   if (!p.baseUrl || !p.model) throw new LlmError('Set LLM_BASE_URL and LLM_MODEL in backend/.env.', 'auth')
   const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), p.timeoutMs)

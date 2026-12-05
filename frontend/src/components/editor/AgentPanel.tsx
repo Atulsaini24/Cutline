@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ReviewCard } from './ReviewCard'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowUp, Lightbulb, X, Blend, Bookmark, Captions, Palette, Type, Check, Copy, Eye, EyeOff, Film, Hash, MapPin, Mic, Music, PenLine, Play, Send, ShieldCheck, Sparkle, Undo2, Volume2, VolumeX } from 'lucide-react'
 import { toast } from 'sonner'
@@ -290,6 +291,7 @@ export default function AgentPanel() {
               {m.kind === 'working' && <Steps steps={m.steps ?? []} />}
               {m.kind === 'answer' && m.plan && <><Answer p={m.plan} />{!m.plan.answer && !m.plan.moments?.length && <p className="text-[13.5px] leading-relaxed text-fog-200">{m.plan.summary}</p>}{m.plan.publish && <PublishCard kit={m.plan.publish} />}</>}
               {(m.kind === 'plan' || m.kind === 'run' || m.kind === 'discarded') && <PlanCard m={m} />}
+              {m.kind === 'review' && <ReviewCard m={m} />}
             </motion.div>
           ))}
         </AnimatePresence>

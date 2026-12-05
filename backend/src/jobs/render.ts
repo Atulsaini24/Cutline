@@ -5,7 +5,7 @@ import path from 'node:path'
 import { config } from '../config'
 import { db, json, now, type Asset, type ProjectRow } from '../db'
 import { emit } from '../realtime'
-import { dirs, ensure } from '../storage'
+import { dirs, ensure, extraAudioFile } from '../storage'
 import { loudness, motionTrack, probe, run } from '../media/ffmpeg'
 import { register, onFinalFailure, onCancel } from './queue'
 import { buildIndex } from '../../../shared/analysis'
@@ -17,9 +17,11 @@ import type { Range } from '../../../shared/types'
 import type { MediaIndex, RawIndex } from '../../../shared/types'
 import { focusFor } from '../../../shared/reframe'
 import { rowToOp } from '../ops'
+import { translateLines } from '../ai/translate'
+import { speak } from '../ai/tts'
 
 export interface RenderRow { id: string; project_id: string; user_id: string; target: string; title: string; kind: string; version: number; status: string; progress: number; segments_total: number; segments_done: number; file_path: string | null; size: number | null; duration: number | null; note: string | null; error: string | null; created_at: number; options?: string | null }
-export interface RenderOptions { resolution: '720' | '1080' | '2160' | 'source'; cleanAudio: boolean }
+export interface RenderOptions { resolution: '720' | '1080' | '2160' | 'source'; cleanAudio: boolean; /** a dubbed version: translated, spoken by a synthetic voice */ dub?: { lang: string; voice: string } }
 export const DEFAULT_RENDER_OPTIONS: RenderOptions = { resolution: '1080', cleanAudio: false }
 export const renderOptions = (r: Pick<RenderRow, 'options'>): RenderOptions => ({ ...DEFAULT_RENDER_OPTIONS, ...json<Partial<RenderOptions>>(r.options ?? null, {}) })
 export const expiresAt = (r: Pick<RenderRow, 'created_at'>) => r.created_at + config.renderTtlDays * 86400_000
@@ -178,7 +180,23 @@ register('render', async ({ payload, progress, signal }) => {
   const ix = raw && raw.source !== 'segments' ? buildIndex(raw) : null
   const capLook = (state.cap.on || vertical) && ix ? resolveLook(state.cap.style, state.cap.look, vertical) : null
   const texts = vertical ? [] : state.texts ?? []
-  const ass = capLook || texts.length ? buildAss(ix, ranges, capLook, vertical, state.cap.edits, texts, state.cap.tr?.lines) : null
+  // Dubbed version: every line still on the timeline is translated, spoken, and fitted into its slot
+  const dub = opts.dub ?? null
+  let dubLines: Record<number, string> | null = null
+  let dubSents: { i: number; a: number; b: number; text: string }[] = []
+  if (dub) {
+    if (!ix) throw new Error('Dubbing needs a word transcript of this video.')
+    progress(0.01, 'translating for the dub')
+    dubSents = ix.sentences.flatMap(se => {
+      const kept = se.w.filter(w => keptIn(ranges, (w.s + w.e) / 2) && !w.filler && w.text !== '(speech)'); if (!kept.length) return []
+      return [{ i: se.i, a: srcToTl(ranges, kept[0].s), b: srcToTl(ranges, kept[kept.length - 1].e - 1), text: state.cap.edits[se.i] ?? kept.map(w => w.text).join(' ') }]
+    }).sort((x, y) => x.a - y.a)
+    if (!dubSents.length) throw new Error('There are no spoken lines left to dub.')
+    if (dubSents.length > 400) throw new Error('This edit has over 400 lines. Dub a shorter edit or a Short.')
+    const tr = state.cap.tr
+    dubLines = tr && tr.lang.toLowerCase() === dub.lang.toLowerCase() ? tr.lines : (await translateLines(dub.lang, dubSents.map(x => ({ i: x.i, text: x.text })), 'dub')).lines
+  }
+  const ass = capLook || texts.length ? buildAss(ix, ranges, capLook, vertical, state.cap.edits, texts, dub ? dubLines : state.cap.tr?.lines) : null
   // colour look and transitions
   const grade = lookInfo(state.fx?.look)
   const lookChain = grade ? ',' + grade.ff + ('bars' in grade && grade.bars && !vertical ? ',drawbox=x=0:y=0:w=iw:h=ih*0.1:color=black:t=fill,drawbox=x=0:y=ih*0.9:w=iw:h=ih*0.1:color=black:t=fill' : '') : ''
@@ -197,27 +215,41 @@ register('render', async ({ payload, progress, signal }) => {
     outH = H ? Math.min(H, sh) : sh; outH -= outH % 2; outW = Math.round(sw * outH / sh / 2) * 2
   }
   let burn = !!ass; let note: string | null = null
+  const dubbed = dub && dubLines ? await buildDub(dubSents, dubLines, dub.voice, seqDur(ranges), dir, path.join(dirs.project(p.id), 'tts'), signal, f => progress(0.02 + f * 0.25, 'speaking the dub')) : null
   const fontsdir = ass ? fontsFor(dir) : null
-  const offsets: number[] = []; { let acc = 0; for (const sg of segs) { offsets.push(acc); acc += sg.e - sg.s } }
-  let done = 0
+  // a clip played faster or slower: its segments last (source length / speed) on the output
+  const spOf = (k: number) => ranges[k].speed ?? 1
+  const offsets: number[] = []; { let acc = 0; for (const sg of segs) { offsets.push(acc); acc += (sg.e - sg.s) / spOf(sg.k) } }
+  // Resume: if this render was interrupted (a worker died or restarted), segments already finished with the
+  // same plan are kept, so the retry only renders what is left. Each finished segment leaves a .ok marker.
+  const plan = JSON.stringify({ segs, opts, v: r.version })
+  const planFile = path.join(dir, 'plan.json')
+  if (!fs.existsSync(planFile) || fs.readFileSync(planFile, 'utf8') !== plan) { for (const f of fs.readdirSync(dir)) if (/^seg\d+\.(mp4|ok)$/.test(f)) fs.rmSync(path.join(dir, f), { force: true }); fs.writeFileSync(planFile, plan) }
+  const reused = segs.filter((_, i) => fs.existsSync(path.join(dir, `seg${pad(i)}.ok`))).length
+  if (reused) { progress((reused / segs.length) * 0.9, `resuming: ${reused}/${segs.length} segments already done`); await update(r.id, { segments_done: reused }) }
+  let done = reused
   await pool(segs, config.renderWorkers, signal, async (sg, i) => {
     const d = (sg.e - sg.s) / 1000; const out = `seg${pad(i)}.mp4`
+    const sp = spOf(sg.k); const od = d / sp
+    const tempo = sp !== 1 ? `atempo=${sp},` : ''
+    if (fs.existsSync(path.join(dir, `seg${pad(i)}.ok`)) && fs.existsSync(path.join(dir, out))) return
     const subs = `subs${pad(i)}.ass`
-    if (ass) fs.writeFileSync(path.join(dir, subs), segmentAss(ass, offsets[i], offsets[i] + sg.e - sg.s))
-    const fades = `afade=t=in:d=0.012,afade=t=out:st=${Math.max(0, d - 0.012).toFixed(3)}:d=0.012`
+    if (ass) fs.writeFileSync(path.join(dir, subs), segmentAss(ass, offsets[i], offsets[i] + od * 1000))
+    const fades = `${tempo}afade=t=in:d=0.012,afade=t=out:st=${Math.max(0, od - 0.012).toFixed(3)}:d=0.012`
     // Studio sound: rumble and hiss out, less boxiness, more presence, even dynamics, then levelled
-    const achain = studio ? `highpass=f=80,afftdn=nf=-25,equalizer=f=250:t=q:w=1:g=-2.5,equalizer=f=3500:t=q:w=1.2:g=3,acompressor=threshold=-22dB:ratio=3:attack=5:release=150:makeup=2,volume=${gain.toFixed(2)}dB,alimiter=limit=0.89,${fades}` : fades
+    const achain = studio ? `${tempo}highpass=f=80,afftdn=nf=-25,equalizer=f=250:t=q:w=1:g=-2.5,equalizer=f=3500:t=q:w=1.2:g=3,acompressor=threshold=-22dB:ratio=3:attack=5:release=150:makeup=2,volume=${gain.toFixed(2)}dB,alimiter=limit=0.89,${fades.slice(tempo.length)}` : fades
     const aout = hasAudio ? ['-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', '160k'] : ['-an']
     for (let attempt = 1; ; attempt++) {
       const sub = burn ? `,subtitles=${subs}${fontsdir ? `:fontsdir=${fontsdir}` : ''}` : ''
       let args: string[]
-      const seam = transOn && sg.first ? seams.get(sg.k) : undefined
+      // transitions only between clips at normal speed
+      const seam = transOn && sg.first && sp === 1 && (sg.k === 0 || spOf(sg.k - 1) === 1) ? seams.get(sg.k) : undefined
       if (hasVideo) {
         // one filter graph per segment: the shot, a transition in from the shot before, B-roll on top, then captions
         const prepFor = (k: number) => `${vchainFor(k)}${lookChain},fps=30,format=yuv420p,settb=1/30`
         const prep = prepFor(sg.k)
         const inputs = ['-ss', (sg.s / 1000).toFixed(3), '-t', d.toFixed(3), '-i', src]
-        const g: string[] = [`[0:v]${prep},setpts=PTS-STARTPTS[m0]`]
+        const g: string[] = [`[0:v]${prep},setpts=${sp !== 1 ? `(PTS-STARTPTS)/${sp}` : 'PTS-STARTPTS'}[m0]`]
         let cur = 'm0', n = 1
         if (seam) {
           const D = Math.min(seam.ms, (sg.e - sg.s) - 100) / 1000, prevEnd = ranges[sg.k - 1].e / 1000
@@ -226,7 +258,7 @@ register('render', async ({ payload, progress, signal }) => {
           cur = 'mx'; n++
         }
         // B-roll that falls inside this segment, scaled to cover the frame and laid over its window
-        const segFrom = offsets[i], segTo = offsets[i] + (sg.e - sg.s)
+        const segFrom = offsets[i], segTo = offsets[i] + od * 1000
         for (const b of brollWins) {
           const from = Math.max(b.a, segFrom), to = Math.min(b.b, segTo); if (to - from < 40) continue
           const inner = (from - b.a) / 1000, at = (from - segFrom) / 1000, len = (to - from) / 1000
@@ -238,10 +270,10 @@ register('render', async ({ payload, progress, signal }) => {
         }
         g.push(`[${cur}]null${sub}[v]`)
         if (hasAudio) g.push(`[0:a]${achain}[au]`)
-        args = ['-y', ...inputs, '-filter_complex', g.join(';'), '-map', '[v]', ...(hasAudio ? ['-map', '[au]'] : []), '-r', '30', '-t', d.toFixed(3)]
+        args = ['-y', ...inputs, '-filter_complex', g.join(';'), '-map', '[v]', ...(hasAudio ? ['-map', '[au]'] : []), '-r', '30', '-t', od.toFixed(3)]
       } else {
-        args = ['-y', '-ss', (sg.s / 1000).toFixed(3), '-i', src, '-t', d.toFixed(3), '-filter_complex',
-          `[0:a]asplit[a1][a2];[a1]showwaves=s=${waveSize}:mode=cline:rate=30:colors=0xF7BE4A,format=yuv420p${sub}[v];[a2]${achain}[a]`, '-map', '[v]', '-map', '[a]']
+        args = ['-y', '-ss', (sg.s / 1000).toFixed(3), '-t', d.toFixed(3), '-i', src, '-t', od.toFixed(3), '-filter_complex',
+          `[0:a]${tempo}asplit[a1][a2];[a1]showwaves=s=${waveSize}:mode=cline:rate=30:colors=0xF7BE4A,format=yuv420p${sub}[v];[a2]${achain.replace(tempo, '')}[a]`, '-map', '[v]', '-map', '[a]']
       }
       args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', ...aout, out)
       try { await run('ffmpeg', args, { cwd: dir, signal }); break } catch (e) {
@@ -253,6 +285,7 @@ register('render', async ({ payload, progress, signal }) => {
         if (attempt >= 3) throw new Error(`Segment ${i + 1} failed 3 times: ${(e as Error).message}`)
       }
     }
+    fs.writeFileSync(path.join(dir, `seg${pad(i)}.ok`), '')
     done++
     await update(r.id, { segments_done: done, progress: (done / segs.length) * 0.9 })
     progress((done / segs.length) * 0.9, `segment ${done}/${segs.length}`)
@@ -261,15 +294,37 @@ register('render', async ({ payload, progress, signal }) => {
   fs.writeFileSync(path.join(dir, 'list.txt'), segs.map((_, i) => `file 'seg${pad(i)}.mp4'`).join('\n'))
   const safe = (r.title.replace(/[^\w\- ]+/g, '').trim().slice(0, 50) || 'render').replace(/\s+/g, '-')
   const finalName = `${safe}-${r.id.slice(-6)}.mp4`
-  await run('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', 'list.txt', '-c', 'copy', '-movflags', '+faststart', music ? 'joined.mp4' : finalName], { cwd: dir, signal })
-  if (music) {
-    // music bed under the whole edit, pushed down whenever someone speaks (sidechain), faded in and out
-    progress(0.95, 'mixing music')
-    const len = seqDur(ranges) / 1000, vol = (0.12 + 0.5 * mix.musicVol).toFixed(3)
-    await run('ffmpeg', ['-y', '-i', 'joined.mp4', '-stream_loop', '-1', '-i', music, '-filter_complex',
-      `[0:a]asplit=2[sc][dry];[1:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=${vol},afade=t=in:d=1.5,afade=t=out:st=${Math.max(0, len - 2.5).toFixed(2)}:d=2.5[m];` +
-      `[m][sc]sidechaincompress=threshold=0.035:ratio=6:attack=20:release=500[duck];[dry][duck]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]`,
-      '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-t', len.toFixed(3), '-movflags', '+faststart', finalName], { cwd: dir, signal })
+  // the extra audio track: each clip starts where its anchor plays, at its own volume
+  const total = seqDur(ranges)
+  const extras = vertical ? [] : (state.audioClips ?? []).flatMap(c => {
+    const f = extraAudioFile(p.id, c.asset); if (!f || !keptIn(ranges, c.anchor)) return []
+    const at = srcToTl(ranges, c.anchor); return at < total ? [{ f, at, vol: c.vol }] : []
+  })
+  const post = !!music || extras.length > 0 || !!dubbed
+  await run('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', 'list.txt', '-c', 'copy', '-movflags', '+faststart', post ? 'joined.mp4' : finalName], { cwd: dir, signal })
+  if (post) {
+    progress(0.95, 'mixing audio')
+    const len = total / 1000
+    const inputs = ['-i', 'joined.mp4']; const f: string[] = []; let n = 1
+    let voice = '[0:a]'
+    if (!hasAudio) { inputs.push('-f', 'lavfi', '-t', len.toFixed(3), '-i', 'anullsrc=r=48000:cl=stereo'); voice = `[${n++}:a]` }
+    if (dubbed) {
+      // the dub replaces the voice; the original stays faintly underneath, so the room and laughs remain
+      inputs.push('-i', dubbed.file)
+      f.push(`${voice}volume=0.12[orig]`, `[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo[dubv]`, `[orig][dubv]amix=inputs=2:duration=first:normalize=0[vd]`)
+      voice = '[vd]'; n++
+    }
+    if (music) {
+      // music bed under the whole edit, pushed down whenever someone speaks (sidechain), faded in and out
+      const vol = (0.12 + 0.5 * mix.musicVol).toFixed(3)
+      inputs.push('-stream_loop', '-1', '-i', music)
+      f.push(`${voice}asplit=2[sc][dry]`, `[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=${vol},afade=t=in:d=1.5,afade=t=out:st=${Math.max(0, len - 2.5).toFixed(2)}:d=2.5[m]`,
+        `[m][sc]sidechaincompress=threshold=0.035:ratio=6:attack=20:release=500[duck]`, `[dry][duck]amix=inputs=2:duration=first:normalize=0[vm]`)
+      voice = '[vm]'; n++
+    }
+    const xs = extras.map((x, j) => { inputs.push('-i', x.f); const ms = Math.round(x.at); f.push(`[${n++}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=${x.vol.toFixed(2)},adelay=${ms}|${ms}[x${j}]`); return `[x${j}]` })
+    f.push(`${voice}${xs.join('')}amix=inputs=${1 + xs.length}:duration=first:normalize=0,alimiter=limit=0.95[a]`)
+    await run('ffmpeg', ['-y', ...inputs, '-filter_complex', f.join(';'), '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-t', len.toFixed(3), '-movflags', '+faststart', finalName], { cwd: dir, signal })
     fs.rmSync(path.join(dir, 'joined.mp4'), { force: true })
   }
   const final = path.join(dir, finalName)
@@ -278,6 +333,11 @@ register('render', async ({ payload, progress, signal }) => {
   const info = await probe(final)
   if (studio) note = [note, `Studio sound: cleaned and levelled (${gain >= 0 ? '+' : ''}${gain.toFixed(1)} dB).`].filter(Boolean).join(' ')
   if (music) note = [note, 'Music bed mixed under the voice.'].filter(Boolean).join(' ')
+  if (dubbed && dub) note = [note, `Dubbed into ${dub.lang} (${dubbed.lines} lines, voice ${dub.voice}${dubbed.tightened ? `; ${dubbed.tightened} spoken a little faster to fit` : ''}${dubbed.missing ? `; ${dubbed.missing} left untranslated` : ''}). The voice is synthetic.`].filter(Boolean).join(' ')
+  if (dubbed) fs.rmSync(dubbed.file, { force: true })
+  if (extras.length) note = [note, `${extras.length} extra audio clip${extras.length > 1 ? 's' : ''} mixed in.`].filter(Boolean).join(' ')
+  const sped = ranges.filter(r => (r.speed ?? 1) !== 1).length
+  if (sped) note = [note, `${sped} clip${sped > 1 ? 's' : ''} at a changed speed.`].filter(Boolean).join(' ')
   if (transOn && seams.size) note = [note, `${seams.size} transition${seams.size > 1 ? 's' : ''} rendered.`].filter(Boolean).join(' ')
   if (brollUsed) note = [note, 'B-roll laid over the edit.'].filter(Boolean).join(' ')
   if (grade) note = [note, `${grade.label} colour look applied.`].filter(Boolean).join(' ')
@@ -308,4 +368,28 @@ export async function sweepStorage() {
   for (const u of stale) { fs.rmSync(dirs.parts(u.id), { recursive: true, force: true }); await db.prepare("UPDATE uploads SET status = 'expired' WHERE id = ?").run(u.id) }
   if (old.length || stale.length) console.log(`[sweep] removed ${old.length} expired render(s) and ${stale.length} abandoned upload(s)`)
   return { renders: old.length, uploads: stale.length }
+}
+
+/** The dub track: each translated line spoken, sped up a little if it runs long (at most 1.5x), and placed in
+ *  its slot (from where the line starts to where the next one starts), all joined into one WAV. */
+async function buildDub(sents: { i: number; a: number; text: string }[], lines: Record<number, string>, voice: string, total: number, dir: string, cache: string, signal: AbortSignal, onP: (f: number) => void) {
+  const spoken: (string | null)[] = new Array(sents.length).fill(null); let got = 0
+  await pool(sents, 2, signal, async (se, k) => { const t = lines[se.i]; if (t) spoken[k] = await speak(t, voice, cache, signal); onP(++got / sents.length) })
+  const parts: string[] = []; let tightened = 0
+  const silence = async (ms: number, name: string) => { const f = path.join(dir, name); await run('ffmpeg', ['-y', '-f', 'lavfi', '-t', (ms / 1000).toFixed(3), '-i', 'anullsrc=r=48000:cl=stereo', '-c:a', 'pcm_s16le', f], { signal }); return f }
+  if (sents[0].a > 20) parts.push(await silence(sents[0].a, 'dub-lead.wav'))
+  for (const [k, se] of sents.entries()) {
+    const slot = (k + 1 < sents.length ? sents[k + 1].a : total) - se.a; if (slot < 40) continue
+    const out = path.join(dir, `dub${String(k).padStart(4, '0')}.wav`)
+    const src = spoken[k]
+    if (!src) { parts.push(await silence(slot, `dub${String(k).padStart(4, '0')}.wav`)); continue }
+    const d = (await probe(src)).duration; const tempo = d > slot ? Math.min(1.5, d / slot) : 1; if (tempo > 1.01) tightened++
+    await run('ffmpeg', ['-y', '-i', src, '-af', `${tempo > 1.01 ? `atempo=${tempo.toFixed(3)},` : ''}apad,atrim=0:${(slot / 1000).toFixed(3)},afade=t=out:st=${Math.max(0, slot / 1000 - 0.06).toFixed(3)}:d=0.06`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', out], { signal })
+    parts.push(out)
+  }
+  fs.writeFileSync(path.join(dir, 'dub.txt'), parts.map(f => `file '${path.basename(f)}'`).join('\n'))
+  const file = path.join(dir, 'dub.wav')
+  await run('ffmpeg', ['-y', '-f', 'concat', '-safe', '0', '-i', 'dub.txt', '-c', 'copy', file], { cwd: dir, signal })
+  parts.forEach(f => fs.rmSync(f, { force: true })); fs.rmSync(path.join(dir, 'dub.txt'), { force: true })
+  return { file, lines: spoken.filter(Boolean).length, missing: sents.length - Object.keys(lines).filter(i => sents.some(x => x.i === Number(i))).length, tightened }
 }

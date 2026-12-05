@@ -31,7 +31,7 @@ export default function Projects() {
     status: p.status === 'ready' ? 'ready' : p.status === 'failed' ? 'failed' : 'indexing',
     progress: Math.round(((p.job?.progress ?? 0) * 0.8 + (p.status === 'uploading' ? 0 : 0.2)) * 100),
     thumb: p.poster ? mediaUrl(p.poster) : thumbs[p.synthetic ? 0 : 4],
-    meta: `${fmtShort(p.duration)} recording, ${p.edits} edit${p.edits === 1 ? '' : 's'}${p.stats ? `, ${p.stats.lines} lines` : ''}`, when: ago(p.updatedAt),
+    meta: `${p.shared ? `Shared by ${p.shared.owner}, ` : ''}${fmtShort(p.duration)} recording, ${p.edits} edit${p.edits === 1 ? '' : 's'}${p.stats ? `, ${p.stats.lines} lines` : ''}`, when: ago(p.updatedAt),
   })))).catch(e => toast.error('Couldn’t load projects', { description: e.message }))
   useEffect(() => { if (mode === 'online') load() }, [mode])
   useEffect(() => { if (!remote?.some(p => p.status === 'indexing')) return; const t = setInterval(load, 2500); return () => clearInterval(t) }, [remote])

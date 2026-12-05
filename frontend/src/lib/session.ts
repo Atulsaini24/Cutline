@@ -3,6 +3,8 @@ import { getToken, health, req, setToken, type AiInfo } from './api'
 
 export interface SessionUser { id: string; email: string; name: string; settings: Record<string, any> }
 interface Session {
+  /** dubbed versions are available (speech + translation keys present), and the voices to pick from */
+  dub: boolean; voices: { id: string; label: string }[]
   mode: 'checking' | 'online' | 'offline'
   /** offline because the server isn't reachable (true) or just because nobody is signed in (false) */
   serverUp: boolean
@@ -18,11 +20,11 @@ interface Session {
 }
 /** online = backend reachable and signed in; offline = local demo (no server, not signed in, or opened from a file). */
 export const useSession = create<Session>((set, get) => ({
-  mode: 'checking', serverUp: false, stock: false, user: null, providers: null, ai: null,
+  mode: 'checking', serverUp: false, stock: false, dub: false, voices: [], user: null, providers: null, ai: null,
   init: async () => {
     const h = await health()
     if (!h) { set({ mode: 'offline', serverUp: false }); return }
-    set({ providers: h.providers, ai: h.ai ?? null, stock: !!h.stock, serverUp: true })
+    set({ providers: h.providers, ai: h.ai ?? null, stock: !!h.stock, dub: !!(h as any).dub, voices: (h as any).voices ?? [], serverUp: true })
     if (!getToken()) { set({ mode: 'offline' }); return }
     try { const { user } = await req('GET', '/me'); set({ user, mode: 'online' }) } catch { setToken(null); set({ mode: 'offline' }) }
   },

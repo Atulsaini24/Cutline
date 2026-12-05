@@ -1,19 +1,25 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPE } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { AudioLines, Bookmark, Captions as CapIcon, Film, Keyboard, Layers, Magnet, Minus, Plus, RotateCcw, Scissors, Trash2, Wind } from 'lucide-react'
+import { AudioLines, Bookmark, Music, Gauge as SpeedIcon, Captions as CapIcon, Film, Keyboard, Layers, Magnet, Minus, Plus, RotateCcw, Scissors, Trash2, Wind } from 'lucide-react'
 import clsx from 'clsx'
 import { pendingItems, useEditor, usePlayback } from '../../store/editor'
 import { amp, BROLL, INDEX, isSample, nearestBoundary, SENTS, sentAt, snippet, speaker, SRC_DUR, WORDS } from '../../lib/sample'
 import { brollPoster, DEMO_MAIN, poster, stockMeta } from './Preview'
-import { gapBefore, keptIn, seqDur, srcToTl, tlToSrc, type NewOp } from '../../lib/timeline'
+import { clipDur, gapBefore, keptIn, seqDur, srcToTl, tlToSrc, type NewOp } from '../../lib/timeline'
+import { req } from '../../lib/api'
+import { toast } from 'sonner'
 import { fmt, fmtShort, secs } from '../../lib/format'
 import { IconButton, Kbd } from '../ui'
 import { TRANSITIONS, seamTransitions, transitionInfo } from '../../../../shared/fx'
 import { pacing } from '../../../../shared/pacing'
 import { PaceBand, PaceButton } from './Pace'
+import { retention } from '../../../../shared/retention'
+import { RetentionButton, RetentionLine } from './Retention'
+import { TimelinePeers } from './Collab'
 
+const isSeqMain = (seq: string) => seq === 'main'
 const spring = { type: 'spring', stiffness: 420, damping: 40, mass: 0.8 } as const
-const TRACKS = [{ id: 'v2', label: 'Overlays', h: 30, icon: Layers }, { id: 'v1', label: 'Video', h: 56, icon: Film }, { id: 'a1', label: 'Audio', h: 40, icon: AudioLines }, { id: 'c1', label: 'Captions', h: 28, icon: CapIcon }]
+const TRACKS = [{ id: 'v2', label: 'Overlays', h: 30, icon: Layers }, { id: 'v1', label: 'Video', h: 56, icon: Film }, { id: 'a1', label: 'Audio', h: 40, icon: AudioLines }, { id: 'a2', label: 'Extra audio', h: 24, icon: Music }, { id: 'c1', label: 'Captions', h: 28, icon: CapIcon }]
 const RULER = 26
 
 const Wave = memo(function Wave({ s, e, w }: { s: number; e: number; w: number }) {
@@ -59,6 +65,7 @@ export default function Timeline() {
   const { setPlaying, setT, setSkim } = usePlayback.getState()
   const [keys, setKeys] = useState(false)
   const pace = useMemo(() => pacing(INDEX, ranges), [ranges])
+  const ret = useMemo(() => isSeqMain(seq) ? retention(INDEX, tl) : null, [tl, seq])
   const fxSeams = useMemo(() => seamTransitions(ranges, tl.fx), [ranges, tl.fx])
   const isShort = seq !== 'main'
   const scroller = useRef<HTMLDivElement>(null)
@@ -95,7 +102,7 @@ export default function Timeline() {
   const clips = useMemo(() => {
     let acc = 0
     return ranges.map((iv, idx) => {
-      const d = iv.e - iv.s; const left = acc; acc += d
+      const d = clipDur(iv); const left = acc; acc += d
       const words = WORDS.filter(x => x.e > iv.s && x.s < iv.e).slice(0, 9).map(x => x.text).join(' ')
       return { iv, idx, left, d, words, spk: sentAt(iv.s + 1).spk, leftBy: 'leftBy' in iv ? (iv as any).leftBy : null }
     })
@@ -128,6 +135,15 @@ export default function Timeline() {
     } else commit([{ type: 'removeBroll', author: 'user', label: 'Removed B-roll', p: { id: sel.id } }])
     setSel(null)
   }
+  const moveClip = (idx: number, dir: -1 | 1) => {
+    const iv = tl.v1[idx]; const before = dir < 0 ? tl.v1[idx - 1]?.s : (tl.v1[idx + 2]?.s ?? null)
+    if (before === undefined) return
+    commit([{ type: 'moveClip', author: 'user', label: `Moved clip ${fmt(iv.s)} ${dir < 0 ? 'earlier' : 'later'}`, p: { s: iv.s, e: iv.e, before } }])
+  }
+  const setSpeed = (idx: number, speed: number) => {
+    const iv = tl.v1[idx]; if ((iv.speed ?? 1) === speed) return
+    commit([{ type: 'setSpeed', author: 'user', label: `Clip at ${fmt(iv.s)} plays at ${speed}×`, p: { s: iv.s, e: iv.e, speed } }])
+  }
   const addMarker = () => {
     const t = usePlayback.getState().t; const at = Math.round(tlToSrc(ranges, t))
     commit([{ type: 'addMarker', author: 'user', label: `Marker at ${fmt(t)}`, p: { id: 'm' + Date.now().toString(36), at, label: `Marker ${tl.markers.length + 1}` } }])
@@ -157,7 +173,9 @@ export default function Timeline() {
     const brEl = target.closest('[data-broll]') as HTMLElement | null
     if (handle && clipEl && !isShort) {
       e.preventDefault(); e.stopPropagation()
-      const idx = +clipEl.dataset.clip!; const iv = tl.v1[idx]; const prev = tl.v1[idx - 1], next = tl.v1[idx + 1]
+      const idx = +clipEl.dataset.clip!; const iv = tl.v1[idx]; const spd = iv.speed ?? 1
+      // a trim can grow a clip up to the nearest other clip in the source (clips may be out of order)
+      const lo = Math.max(0, ...tl.v1.filter((x, j) => j !== idx && x.e <= iv.s).map(x => x.e)), hi = Math.min(SRC_DUR, ...tl.v1.filter((x, j) => j !== idx && x.s >= iv.e).map(x => x.s))
       const side = handle.dataset.handle; const x0 = e.clientX; const phSrc = tlToSrc(tl.v1, usePlayback.getState().t)
       let ns = iv.s, ne = iv.e
       const snapTo = (ms: number, alt: boolean) => {
@@ -168,9 +186,9 @@ export default function Timeline() {
       }
       setDrag({ idx, s: iv.s, e: iv.e, snapAt: null })
       const mv = (ev: PointerEvent) => {
-        const dms = (ev.clientX - x0) / k; let at: number | null = null
-        if (side === 'l') { const r = snapTo(iv.s + dms, ev.altKey); at = r.at; ns = Math.round(Math.max(prev ? prev.e : 0, Math.min(iv.e - 200, r.v))) }
-        else { const r = snapTo(iv.e + dms, ev.altKey); at = r.at; ne = Math.round(Math.min(next ? next.s : SRC_DUR, Math.max(iv.s + 200, r.v))) }
+        const dms = (ev.clientX - x0) / k * spd; let at: number | null = null
+        if (side === 'l') { const r = snapTo(iv.s + dms, ev.altKey); at = r.at; ns = Math.round(Math.max(lo, Math.min(iv.e - 200, r.v))) }
+        else { const r = snapTo(iv.e + dms, ev.altKey); at = r.at; ne = Math.round(Math.min(hi, Math.max(iv.s + 200, r.v))) }
         setDrag({ idx, s: ns, e: ne, snapAt: at })
       }
       const up = () => {
@@ -216,7 +234,7 @@ export default function Timeline() {
     e.preventDefault(); const idx = +clipEl.dataset.clip!; const iv = tl.v1[idx]
     if (!isSelected(iv)) setSel({ kind: 'clip', s: iv.s, e: iv.e })
     setSeamPop(null)
-    setMenu({ x: Math.min(e.clientX, window.innerWidth - 250), y: Math.max(10, Math.min(e.clientY, window.innerHeight - 320)), idx })
+    setMenu({ x: Math.min(e.clientX, window.innerWidth - 250), y: Math.max(10, Math.min(e.clientY, window.innerHeight - 440)), idx })
   }
 
   const runLabel = (runId: string | null) => runId ? `AI run ${runId.replace(/\D/g, '')}` : 'you'
@@ -237,7 +255,7 @@ export default function Timeline() {
           <IconButton label="Add marker (M)" disabled={isShort} onClick={addMarker} className="w-7 h-7"><Bookmark size={15} /></IconButton>
           <IconButton label={snap ? 'Snapping on: trims stick to word edges (hold Alt to bypass)' : 'Snapping off'} onClick={() => setSnap(s => !s)} className={clsx('w-7 h-7', snap && 'text-accent-300 bg-accent-400/10')}><Magnet size={15} /></IconButton>
         </div>
-        <span className="ml-1.5"><PaceButton pace={pace} ranges={ranges} /></span>
+        <span className="ml-1.5 flex items-center"><PaceButton pace={pace} ranges={ranges} />{ret && <RetentionButton ret={ret} />}</span>
         <span className="hidden md:inline ml-1 text-[12px] text-fog-500 truncate min-w-0">{info}</span>
         <div className="ml-auto flex items-center gap-1 shrink-0">
           {/* phones have no keyboard: the shortcuts card stays on bigger screens */}
@@ -266,11 +284,12 @@ export default function Timeline() {
       <div className="grid grid-cols-[44px_minmax(0,1fr)] md:grid-cols-[96px_minmax(0,1fr)] relative">
         <div className="border-r border-ink-700 text-[11.5px] font-medium text-fog-400 bg-ink-900">
           <div style={{ height: RULER }} className="border-b border-ink-700 flex items-center justify-center md:justify-start md:pl-3 font-mono text-[10px] text-fog-500">{isShort ? '9:16' : '16:9'}</div>
-          {TRACKS.map(t => <div key={t.id} style={{ height: t.h }} title={t.label} className="flex items-center justify-center md:justify-start gap-2 md:pl-3 border-b border-ink-700/60"><t.icon size={13} className="text-fog-500 shrink-0" /><span className="hidden md:inline">{t.label}</span></div>)}
+          {TRACKS.map(t => <div key={t.id} style={{ height: t.h }} title={t.label} className="flex items-center justify-center md:justify-start gap-2 md:pl-3 border-b border-ink-700/60"><t.icon size={13} className="text-fog-500 shrink-0" /><span className="hidden md:inline truncate">{t.label}</span></div>)}
         </div>
         <div ref={scroller} className="overflow-x-auto overflow-y-hidden relative" onPointerDown={onDown} onPointerMove={onMove} onPointerLeave={() => setSkim(null)} onContextMenu={onContext} style={{ touchAction: 'pan-y' }}>
           <div className="relative" style={{ width: innerW, height: RULER + TRACKS.reduce((a, t) => a + t.h, 0) }}>
             <div className="relative border-b border-ink-700 cursor-pointer" style={{ height: RULER }} title="Click to seek. Shift-drag to mark a range.">
+              {ret && <RetentionLine ret={ret} k={k} h={RULER} />}
               {ticks.map(s => <div key={s} className="absolute top-0 bottom-0 border-l border-ink-600 pl-1 pt-1 font-mono text-[10px] text-fog-500" style={{ left: s * 1000 * k }}>{fmtShort(s * 1000)}</div>)}
               <PaceBand pace={pace} k={k} />
               {!isShort && tl.markers.map(m => keptIn(ranges, m.at) && (
@@ -278,6 +297,7 @@ export default function Timeline() {
                   className="absolute top-0 z-10 -ml-[6px] w-3 h-4 bg-lilac-400" style={{ left: srcToTl(ranges, m.at) * k, clipPath: 'polygon(0 0,100% 0,100% 70%,50% 100%,0 70%)' }} />
               ))}
             </div>
+            <TimelinePeers k={k} seq={seq} />
             {mk && <div className="absolute z-10 pointer-events-none bg-sky-400/10 border-x-2 border-sky-400" style={{ left: mk.a * k, width: (mk.b - mk.a) * k, top: 0, bottom: 0 }}><div className="h-[6px] bg-sky-400/70" /></div>}
 
             <div className="relative border-b border-ink-700/60 bg-transparent" style={{ height: 30 }}>
@@ -308,7 +328,7 @@ export default function Timeline() {
               <AnimatePresence initial={false}>
                 {clips.map(c => {
                   const d = drag && drag.idx === c.idx ? drag : null
-                  const left = d ? c.left + (d.s - c.iv.s) : c.left; const w = d ? d.e - d.s : c.d
+                  const sp = c.iv.speed ?? 1; const left = d ? c.left + (d.s - c.iv.s) / sp : c.left; const w = d ? (d.e - d.s) / sp : c.d
                   const color = speaker(c.spk).color
                   return (
                     <motion.div key={c.iv.s} data-clip={c.idx} layout={!drag} transition={spring}
@@ -319,6 +339,7 @@ export default function Timeline() {
                       <span aria-hidden className="absolute inset-0 bg-gradient-to-b from-ink-950/80 via-ink-950/30 to-ink-950/70 pointer-events-none" />
                       <span className="absolute inset-x-2 top-1.5 text-[11.5px] font-medium truncate pointer-events-none">{c.words || 'Room tone'}</span>
                       {w * k > 60 && <span className="absolute left-2 bottom-1 font-mono text-[10px] text-fog-300 pointer-events-none">{secs(w)}</span>}
+                      {sp !== 1 && <span className="absolute right-2 bottom-1 px-1 rounded bg-accent-400 text-ink-950 font-mono text-[10px] font-semibold pointer-events-none">{sp}×</span>}
                       {!isShort && w * k > 24 && <>
                         <span data-handle="l" className="absolute left-0 inset-y-0 w-2.5 cursor-ew-resize group-hover:bg-fog-100/15 transition" />
                         <span data-handle="r" className="absolute right-0 inset-y-0 w-2.5 cursor-ew-resize group-hover:bg-fog-100/15 transition" />
@@ -341,15 +362,16 @@ export default function Timeline() {
                 {pend.map((x, i) => { const a = srcToTl(ranges, x.s), b = srcToTl(ranges, x.e); if (b <= a) return null
                   return <motion.div key={'p' + x.s} initial={{ opacity: 0, scaleY: 0 }} animate={{ opacity: 1, scaleY: 1 }} exit={{ opacity: 0 }} transition={{ delay: Math.min(i * 0.03, .6) }} className="absolute top-0 bottom-0 z-10 hatch rounded border border-accent-400 pointer-events-none" style={{ left: a * k, width: Math.max((b - a) * k, 3) }} /> })}
               </AnimatePresence>
-              {drag?.snapAt != null && <div className="absolute -top-2 -bottom-[120px] z-30 w-px bg-accent-400 pointer-events-none" style={{ left: (clips[drag.idx].left + (drag.snapAt - clips[drag.idx].iv.s)) * k }} />}
+              {drag?.snapAt != null && <div className="absolute -top-2 -bottom-[120px] z-30 w-px bg-accent-400 pointer-events-none" style={{ left: (clips[drag.idx].left + (drag.snapAt - clips[drag.idx].iv.s) / (clips[drag.idx].iv.speed ?? 1)) * k }} />}
             </div>
 
             <div className="relative border-b border-ink-700/60 bg-transparent" style={{ height: 40 }}>
               <AnimatePresence initial={false}>
-                {clips.map(c => { const d = drag && drag.idx === c.idx ? drag : null; const left = d ? c.left + (d.s - c.iv.s) : c.left; const w = d ? d.e - d.s : c.d
+                {clips.map(c => { const d = drag && drag.idx === c.idx ? drag : null; const sp = c.iv.speed ?? 1; const left = d ? c.left + (d.s - c.iv.s) / sp : c.left; const w = d ? (d.e - d.s) / sp : c.d
                   return <motion.div key={c.iv.s} layout={!drag} transition={spring} exit={{ opacity: 0 }} className="absolute top-1 bottom-1 rounded overflow-hidden bg-ink-850 ring-1 ring-inset ring-ink-700" style={{ left: left * k, width: Math.max(w * k, 2) }}><Wave s={d ? d.s : c.iv.s} e={d ? d.e : c.iv.e} w={Math.max(w * k, 2)} /></motion.div> })}
               </AnimatePresence>
             </div>
+            <AudioLane k={k} ranges={ranges} disabled={isShort} />
             <div className="relative border-b border-ink-700/60 bg-transparent" style={{ height: 28 }}>
               <AnimatePresence initial={false}>
                 {captions.map(c => <motion.div key={c.i} layout transition={spring} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} title={c.text} className="absolute top-1 bottom-1 rounded-[3px] bg-ink-700/80 border border-ink-600 text-fog-200 text-[10.5px] px-1.5 flex items-center overflow-hidden whitespace-nowrap" style={{ left: c.a * k + 1, width: Math.max((c.b - c.a) * k - 2, 3) }}>{(c.b - c.a) * k > 54 ? c.text : ''}</motion.div>)}
@@ -362,7 +384,7 @@ export default function Timeline() {
         <AnimatePresence>
           {menu && menuIv && (
             <motion.div key="menu" initial={{ opacity: 0, scale: .95, y: -4 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .95 }} transition={{ duration: .12 }}
-              className="fixed z-[60] w-60 rounded-lg border border-ink-600 bg-ink-800 p-1 shadow-lift text-[13px]" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()}>
+              className="fixed z-[60] w-60 rounded-lg border border-ink-600 bg-ink-800 p-1 shadow-lift text-[13px]" style={{ left: menu.x, top: menu.y, maxHeight: window.innerHeight - menu.y - 10, overflowY: 'auto' }} onPointerDown={e => e.stopPropagation()}>
               {[
                 { l: 'Play this clip', k: '', f: () => { setT(srcToTl(tl.v1, menuIv.s)); setPlaying(true) } },
                 { l: 'Split at playhead', k: 'S', f: split },
@@ -370,11 +392,17 @@ export default function Timeline() {
                 { l: 'Restore the cut before', k: '', f: () => restoreGap(menu.idx), off: !gapBefore(tl, menu.idx) },
                 { l: 'Restore the cut after', k: '', f: () => restoreGap(menu.idx + 1), off: !gapBefore(tl, menu.idx + 1) },
                 { l: 'Shorten pauses inside', k: '', f: () => removePausesIn(menu.idx) },
-                { l: 'Mark this clip as a range', k: 'I / O', f: () => { const a = srcToTl(tl.v1, menuIv.s); setMarks({ in: a, out: a + menuIv.e - menuIv.s }) } },
+                { l: 'Move earlier', k: '', f: () => moveClip(menu.idx, -1), off: menu.idx === 0 },
+                { l: 'Move later', k: '', f: () => moveClip(menu.idx, 1), off: menu.idx >= tl.v1.length - 1 },
+                { l: 'Mark this clip as a range', k: 'I / O', f: () => { const a = srcToTl(tl.v1, menuIv.s); setMarks({ in: a, out: a + clipDur(menuIv) }) } },
                 { l: 'Add marker at playhead', k: 'M', f: addMarker },
               ].map(it => (
                 <button key={it.l} disabled={it.off} onClick={() => { setMenu(null); it.f() }} className="w-full flex items-center justify-between px-2.5 h-8 rounded-md hover:bg-ink-700 disabled:opacity-35 disabled:hover:bg-transparent text-left">{it.l}{it.k && <Kbd>{it.k}</Kbd>}</button>
               ))}
+              <div className="flex items-center gap-1 px-2.5 h-9 border-t border-ink-700 mt-1 pt-1">
+                <SpeedIcon size={13} className="text-fog-500 mr-1" /><span className="text-fog-400 mr-auto">Speed</span>
+                {[0.5, 1, 1.5, 2].map(v => <button key={v} onClick={() => { setMenu(null); setSpeed(menu.idx, v) }} className={clsx('h-6 px-1.5 rounded font-mono text-[11.5px]', (menuIv.speed ?? 1) === v ? 'bg-accent-400 text-ink-950' : 'hover:bg-ink-700 text-fog-300')}>{v}×</button>)}
+              </div>
             </motion.div>
           )}
           {pop?.g && seamPop && (
@@ -402,5 +430,49 @@ export default function Timeline() {
         </AnimatePresence>
       </div>
     </section>
+  )
+}
+
+/** The extra audio track: voice-overs and your own music, each anchored to a moment like B-roll. Drag to move. */
+function AudioLane({ k, ranges, disabled }: { k: number; ranges: { s: number; e: number; speed?: number }[]; disabled: boolean }) {
+  const { tl, commit, projectId } = useEditor()
+  const file = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const clips = (tl.audioClips ?? []).filter(c => keptIn(ranges, c.anchor))
+  const add = async (f: File) => {
+    if (!projectId) return
+    if (f.size > 60 * 1024 * 1024) { toast.error('That file is over 60 MB'); return }
+    setBusy(true)
+    try {
+      const r = await req('POST', `/projects/${projectId}/audio?name=${encodeURIComponent(f.name.replace(/\.[a-z0-9]+$/i, ''))}`, undefined, { raw: f })
+      const at = Math.round(tlToSrc(ranges, usePlayback.getState().t))
+      commit([{ type: 'addAudio', author: 'user', label: `Added audio “${r.name}” at ${fmt(srcToTl(ranges, at))}`, p: { id: 'ax' + Date.now().toString(36), asset: r.asset, name: r.name, anchor: at, dur: r.dur, vol: 1 } }])
+    } catch (e) { toast.error('Couldn’t add that audio', { description: (e as Error).message }) } finally { setBusy(false) }
+  }
+  const drag = (e: RPE<HTMLDivElement>, id: string) => {
+    e.stopPropagation(); const el = e.currentTarget; const c = tl.audioClips!.find(x => x.id === id)!; const x0 = e.clientX; let moved = false; const start = srcToTl(ranges, c.anchor)
+    const mv = (ev: PointerEvent) => { const dx = ev.clientX - x0; if (Math.abs(dx) > 3) moved = true; el.style.transform = `translateX(${dx}px)` }
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); el.style.transform = ''
+      if (moved) { const nt = Math.max(0, start + (ev.clientX - x0) / k); commit([{ type: 'updateAudio', author: 'user', label: `Moved “${c.name}” to ${fmt(nt)}`, p: { id, anchor: Math.round(tlToSrc(ranges, nt)) } }]) }
+    }
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up)
+  }
+  return (
+    <div className="relative border-b border-ink-700/60 bg-transparent" style={{ height: 24 }}>
+      {!disabled && clips.map(c => (
+        <div key={c.id} data-audio={c.id} onPointerDown={e => drag(e, c.id)} title={`${c.name}: drag to move`}
+          className="group absolute top-0.5 bottom-0.5 rounded bg-sky-400/20 ring-1 ring-inset ring-sky-400/60 text-sky-300 text-[10.5px] px-1.5 flex items-center gap-1 overflow-hidden whitespace-nowrap cursor-grab"
+          style={{ left: srcToTl(ranges, c.anchor) * k, width: Math.max(c.dur * k, 14) }}>
+          <Music size={10} className="shrink-0" /><span className="truncate text-fog-100">{c.name}</span>
+          <button onPointerDown={e => e.stopPropagation()} onClick={() => commit([{ type: 'removeAudio', author: 'user', label: `Removed audio “${c.name}”`, p: { id: c.id } }])} aria-label={`Remove ${c.name}`} className="ml-auto opacity-0 group-hover:opacity-100 text-fog-300 hover:text-coral-500">×</button>
+        </div>
+      ))}
+      {!disabled && <div className="sticky left-0 z-10 inline-flex h-full items-center pl-1.5">
+        <input ref={file} type="file" accept="audio/*,video/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void add(f) }} />
+        {projectId ? <button onPointerDown={e => e.stopPropagation()} disabled={busy} onClick={() => file.current?.click()} className="h-5 px-1.5 rounded bg-ink-850/90 ring-1 ring-ink-700 text-[10.5px] text-fog-400 hover:text-fog-100 disabled:opacity-50">{busy ? 'Adding…' : clips.length ? '+ Audio' : '+ Add a voice-over or music at the playhead'}</button>
+          : <span className="text-[10.5px] text-fog-500">Extra audio needs a signed-in project</span>}
+      </div>}
+    </div>
   )
 }

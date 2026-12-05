@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { Clapperboard, Film, FolderOpen, LogIn, LogOut, Menu, Plus, Settings, WifiOff, X } from 'lucide-react'
+import { Activity, Clapperboard, Film, FolderOpen, LogIn, LogOut, Menu, Plus, Settings, WifiOff, X } from 'lucide-react'
 import clsx from 'clsx'
 import { Button, Logo } from './ui'
 import { useSession } from '../lib/session'
@@ -110,6 +110,7 @@ const NAV = [
   { to: '/projects', label: 'Projects', icon: FolderOpen },
   { to: '/exports', label: 'Exports', icon: Film },
   { to: '/settings', label: 'Settings', icon: Settings },
+  { to: '/status', label: 'System status', icon: Activity },
 ]
 export function AppShell({ children, title, actions }: { children: ReactNode; title: string; actions?: ReactNode }) {
   const nav = useNavigate()

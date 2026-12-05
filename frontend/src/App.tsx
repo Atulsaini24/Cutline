@@ -10,6 +10,7 @@ const Projects = lazy(() => import('./pages/Projects'))
 const Ingest = lazy(() => import('./pages/Ingest'))
 const Editor = lazy(() => import('./pages/Editor'))
 const Exports = lazy(() => import('./pages/Exports'))
+const Status = lazy(() => import('./pages/Status'))
 const Settings = lazy(() => import('./pages/Settings'))
 const Pricing = lazy(() => import('./pages/Pricing'))
 const SignIn = lazy(() => import('./pages/SignIn'))
@@ -31,6 +32,7 @@ export default function App() {
           <Route path="/signin" element={wrap(<SignIn />)} />
           <Route path="/projects" element={wrap(<Projects />)} />
           <Route path="/exports" element={wrap(<Exports />)} />
+          <Route path="/status" element={wrap(<Status />)} />
           <Route path="/settings" element={wrap(<Settings />)} />
           <Route path="/upload" element={wrap(<Ingest />)} />
           <Route path="/editor" element={wrap(<Editor />)} />

@@ -41,6 +41,8 @@ function connect() {
   ws.onclose = () => { ws = null; if (getToken()) setTimeout(connect, Math.min(10000, 500 * 2 ** retry++)) }
 }
 export function subscribe(projectId: string) { rooms.add(projectId); connect(); if (ws?.readyState === 1) ws.send(JSON.stringify({ type: 'subscribe', projectId })) }
+/** Send a message on the live connection, if it is open (presence is best-effort). */
+export function sendLive(m: Record<string, unknown>) { if (ws?.readyState === 1) ws.send(JSON.stringify(m)) }
 export function onEvent(l: Listener) { listeners.add(l); connect(); return () => { listeners.delete(l) } }
 
 /* ---------- resumable upload ---------- */

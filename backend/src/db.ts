@@ -132,6 +132,26 @@ export async function initDb() {
   `)
   // columns added after the first release
   await addColumn('renders', 'options', 'TEXT')
+  // workers: which process holds a job, its last heartbeat, and timings for the status page
+  // who made each edit, for shared projects
+  await addColumn('ops', 'user_id', 'TEXT')
+  await addColumn('jobs', 'worker_id', 'TEXT')
+  await addColumn('jobs', 'heartbeat_at', BIG)
+  await addColumn('jobs', 'started_at', BIG)
+  await addColumn('jobs', 'finished_at', BIG)
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS workers (
+      id TEXT PRIMARY KEY, host TEXT NOT NULL, pid INTEGER NOT NULL, role TEXT NOT NULL, concurrency INTEGER NOT NULL,
+      running INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+      started_at ${BIG} NOT NULL, heartbeat_at ${BIG} NOT NULL);
+    CREATE TABLE IF NOT EXISTS events (
+      seq ${isPostgres ? 'BIGSERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT'}, project_id TEXT, user_id TEXT, body TEXT NOT NULL, at ${BIG} NOT NULL);
+    CREATE INDEX IF NOT EXISTS jobs_finished ON jobs(finished_at);
+    CREATE TABLE IF NOT EXISTS project_members (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL DEFAULT 'editor', added_at ${BIG} NOT NULL, PRIMARY KEY (project_id, user_id));
+    CREATE INDEX IF NOT EXISTS members_user ON project_members(user_id);
+  `)
 }
 async function addColumn(table: string, column: string, type: string) {
   if (isPostgres) { await db.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${type}`); return }

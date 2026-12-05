@@ -6,7 +6,11 @@ import { CAPTION_STYLES, LOOK_IDS, TRANSITION_IDS, defaultFx, lookError, textErr
 
 export type Author = 'user' | 'agent'
 export interface By { author: Author; runId: string | null; id: string; split?: boolean }
-export interface Interval { s: number; e: number; leftBy: By | null }
+/** A clip on the main timeline: a source range, how fast it plays, and (if moved) where it sits in the order.
+ *  Clips play in order of their key (pos when moved, else their source start), so moving one never edits the others. */
+export interface Interval { s: number; e: number; leftBy: By | null; speed?: number; pos?: number }
+/** An extra audio clip (voice-over, your own music), anchored to a moment in the source like B-roll. */
+export interface AudioClip { id: string; asset: string; name: string; anchor: number; dur: number; vol: number }
 export interface Removed { s: number; e: number; by: By }
 export interface BrollClip { id: string; asset: string; anchor: number; dur: number; by?: By }
 export interface Short { id: string; title: string; hook: string; score: number; ranges: Range[]; dur: number; runId?: string | null }
@@ -30,10 +34,17 @@ export interface TimelineState {
   fx: Fx
   /** titles, lower thirds and callouts */
   texts: TextOverlay[]
+  /** extra audio track */
+  audioClips?: AudioClip[]
 }
 
 export type TimelineOp =
   | { type: 'cut'; p: { s: number; e: number } }
+  | { type: 'moveClip'; p: { s: number; e: number; before: number | null } }
+  | { type: 'setSpeed'; p: { s: number; e: number; speed: number } }
+  | { type: 'addAudio'; p: AudioClip }
+  | { type: 'updateAudio'; p: { id: string; anchor?: number; vol?: number } }
+  | { type: 'removeAudio'; p: { id: string } }
   | { type: 'deleteClip'; p: { s: number; e: number } }
   | { type: 'split'; p: { at: number } }
   | { type: 'trim'; p: { oldS: number; oldE: number; s: number; e: number } }
@@ -50,6 +61,7 @@ export type TimelineOp =
   | { type: 'removeMarker'; p: { id: string } }
   | { type: 'setState'; p: { state: TimelineState } }
   | { type: 'revertRun'; p: { runId: string } }
+  | { type: 'revertOps'; p: { ids: string[] } }
   | { type: 'setAudio'; p: Partial<AudioMix> }
   | { type: 'setTransition'; p: { at: number; kind: TransitionKind | null } }
   | { type: 'setTransitionAll'; p: { kind: TransitionKind | null } }
@@ -61,10 +73,10 @@ export type TimelineOp =
   | { type: 'updateText'; p: Partial<TextOverlay> & { id: string } }
   | { type: 'removeText'; p: { id: string } }
 
-export type OpRecord = TimelineOp & { id: string; version: number; author: Author; runId?: string | null; label: string; at: number }
+export type OpRecord = TimelineOp & { id: string; version: number; author: Author; runId?: string | null; label: string; at: number; /** the account that made it, in shared projects */ by?: string }
 export type NewOp = TimelineOp & { author: Author; runId?: string | null; label: string }
 
-export const OP_TYPES = ['cut', 'deleteClip', 'split', 'trim', 'restore', 'addBroll', 'removeBroll', 'moveBroll', 'captionEdit', 'captionStyle', 'captionsOn', 'addShorts', 'removeShort', 'addMarker', 'removeMarker', 'setState', 'revertRun', 'setAudio', 'setTransition', 'setTransitionAll', 'setTransitionLength', 'captionLook', 'captionTranslate', 'setLook', 'addText', 'updateText', 'removeText'] as const
+export const OP_TYPES = ['cut', 'deleteClip', 'split', 'trim', 'restore', 'addBroll', 'removeBroll', 'moveBroll', 'captionEdit', 'captionStyle', 'captionsOn', 'addShorts', 'removeShort', 'addMarker', 'removeMarker', 'setState', 'revertRun', 'revertOps', 'setAudio', 'setTransition', 'setTransitionAll', 'setTransitionLength', 'captionLook', 'captionTranslate', 'setLook', 'addText', 'updateText', 'removeText', 'moveClip', 'setSpeed', 'addAudio', 'updateAudio', 'removeAudio'] as const
 
 export const initState = (duration: number): TimelineState => ({
   duration,
@@ -74,13 +86,17 @@ export const initState = (duration: number): TimelineState => ({
 
 const clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o))
 
+/** what a piece of a clip keeps: its speed, and its place in the order if the clip was moved */
+const rest = (iv: Interval, from: number): Partial<Interval> => ({ ...(iv.speed ? { speed: iv.speed } : {}), ...(iv.pos != null ? { pos: iv.pos + (from - iv.s) * 1e-7 } : {}) })
+export const keyOf = (iv: Interval) => iv.pos ?? iv.s
+const byKey = (a: Interval, b: Interval) => keyOf(a) - keyOf(b)
 function cutRange(st: TimelineState, s: number, e: number, by: By) {
   const out: Interval[] = []; let did = false
   for (const iv of st.v1) {
     if (e <= iv.s || s >= iv.e) { out.push(iv); continue }
     did = true
     if (iv.s < s) out.push({ ...iv, e: s })
-    if (iv.e > e) out.push({ s: e, e: iv.e, leftBy: by })
+    if (iv.e > e) out.push({ ...rest(iv, e), s: e, e: iv.e, leftBy: by })
   }
   if (did) { const nx = out.find(iv => iv.s >= e); if (nx) nx.leftBy = by; st.removed.push({ s, e, by }) }
   st.v1 = out
@@ -94,12 +110,12 @@ function restoreRange(st: TimelineState, s: number, e: number, by: By) {
     pieces = np
   }
   pieces.filter(p => p.e - p.s > 20).forEach(p => st.v1.push({ s: p.s, e: p.e, leftBy: by }))
-  st.v1.sort((a, b) => a.s - b.s)
+  st.v1.sort(byKey)
   // where a restore closes a gap completely, the clips join again (deliberate splits stay split)
   const merged: Interval[] = []
   for (const iv of st.v1) {
     const L = merged[merged.length - 1]
-    if (L && Math.abs(L.e - iv.s) < 2 && !iv.leftBy?.split) L.e = iv.e
+    if (L && Math.abs(L.e - iv.s) < 2 && !iv.leftBy?.split && (L.speed ?? 1) === (iv.speed ?? 1) && L.pos == null && iv.pos == null) L.e = iv.e
     else merged.push({ ...iv })
   }
   st.v1 = merged
@@ -111,7 +127,7 @@ export function applyOp(st: TimelineState, op: OpRecord) {
     case 'cut': case 'deleteClip': cutRange(st, op.p.s, op.p.e, by); break
     case 'split': {
       const k = st.v1.findIndex(iv => iv.s < op.p.at && op.p.at < iv.e)
-      if (k >= 0) { const iv = st.v1[k]; st.v1.splice(k, 1, { ...iv, e: op.p.at }, { s: op.p.at, e: iv.e, leftBy: { ...by, split: true } }) }
+      if (k >= 0) { const iv = st.v1[k]; st.v1.splice(k, 1, { ...iv, e: op.p.at }, { ...rest(iv, op.p.at), s: op.p.at, e: iv.e, leftBy: { ...by, split: true } }) }
       break
     }
     case 'trim': {
@@ -123,6 +139,21 @@ export function applyOp(st: TimelineState, op: OpRecord) {
       break
     }
     case 'restore': restoreRange(st, op.p.s, op.p.e, by); break
+    case 'moveClip': {
+      const k = st.v1.findIndex(x => x.s === op.p.s && x.e === op.p.e); if (k < 0) break
+      const [iv] = st.v1.splice(k, 1)
+      const at = op.p.before == null ? st.v1.length : st.v1.findIndex(x => x.s === op.p.before)
+      const j = at < 0 ? st.v1.length : at
+      const prev = st.v1[j - 1], next = st.v1[j]
+      const a = prev ? keyOf(prev) : (next ? keyOf(next) - 2000 : 0), b = next ? keyOf(next) : a + 2000
+      st.v1.splice(j, 0, { ...iv, pos: (a + b) / 2, leftBy: by })
+      if (next) next.leftBy = by
+      break
+    }
+    case 'setSpeed': { const iv = st.v1.find(x => x.s === op.p.s && x.e === op.p.e); if (iv) { if (op.p.speed === 1) delete iv.speed; else iv.speed = op.p.speed } break }
+    case 'addAudio': st.audioClips = [...(st.audioClips ?? []), { ...op.p }]; break
+    case 'updateAudio': { const c = (st.audioClips ?? []).find(x => x.id === op.p.id); if (c) { if (op.p.anchor != null) c.anchor = op.p.anchor; if (op.p.vol != null) c.vol = op.p.vol } break }
+    case 'removeAudio': st.audioClips = (st.audioClips ?? []).filter(x => x.id !== op.p.id); break
     case 'addBroll': st.broll.push({ ...op.p, by }); break
     case 'removeBroll': st.broll = st.broll.filter(b => b.id !== op.p.id); break
     case 'moveBroll': { const b = st.broll.find(x => x.id === op.p.id); if (b) b.anchor = op.p.anchor; break }
@@ -134,7 +165,7 @@ export function applyOp(st: TimelineState, op: OpRecord) {
     case 'addMarker': st.markers.push(op.p); st.markers.sort((a, b) => a.at - b.at); break
     case 'removeMarker': st.markers = st.markers.filter(m => m.id !== op.p.id); break
     case 'setState': { const c = clone(op.p.state); Object.assign(st, c, { duration: st.duration, audio: c.audio ?? st.audio ?? defaultAudio(), fx: c.fx ?? st.fx ?? defaultFx(), texts: c.texts ?? st.texts ?? [] }); break }
-    case 'revertRun': break
+    case 'revertRun': case 'revertOps': break
     case 'setAudio': st.audio = { ...(st.audio ?? defaultAudio()), ...op.p }; break
     case 'setTransition': { const t = { ...st.fx.trans }; if (op.p.kind) t[String(op.p.at)] = op.p.kind; else if (st.fx.transAll) t[String(op.p.at)] = 'none' as TransitionKind; else delete t[String(op.p.at)]; st.fx = { ...st.fx, trans: t }; break }
     case 'setTransitionAll': st.fx = { ...st.fx, trans: {}, transAll: op.p.kind }; break
@@ -151,8 +182,10 @@ export function applyOp(st: TimelineState, op: OpRecord) {
 export function replay(log: OpRecord[], cursor: number, duration: number) {
   const active = log.slice(0, cursor)
   const reverted = new Set(active.filter(o => o.type === 'revertRun').map(o => (o as Extract<TimelineOp, { type: 'revertRun' }>).p.runId))
+  // single edits taken back by description ("undo the music change"), later edits kept
+  const revertedOps = new Set(active.flatMap(o => o.type === 'revertOps' ? (o as Extract<TimelineOp, { type: 'revertOps' }>).p.ids : []))
   const st = initState(duration)
-  for (const op of active) { if (op.runId && reverted.has(op.runId)) continue; applyOp(st, op) }
+  for (const op of active) { if ((op.runId && reverted.has(op.runId)) || revertedOps.has(op.id)) continue; applyOp(st, op) }
   return { state: st, reverted }
 }
 
@@ -171,12 +204,20 @@ export function validateOp(st: TimelineState, op: NewOp, log: OpRecord[] = []): 
       return null
     }
     case 'split': return st.v1.some(iv => iv.s < op.p.at && op.p.at < iv.e) ? null : 'Split point is not inside a clip.'
+    case 'moveClip': {
+      if (!st.v1.some(x => x.s === op.p.s && x.e === op.p.e)) return 'The clip being moved no longer exists.'
+      if (op.p.before != null && (!st.v1.some(x => x.s === op.p.before) || op.p.before === op.p.s)) return 'Move needs the start of another clip, or null for the end.'
+      return null
+    }
+    case 'setSpeed': return st.v1.some(x => x.s === op.p.s && x.e === op.p.e) && num(op.p.speed) && op.p.speed >= 0.5 && op.p.speed <= 2 ? null : 'Speed must be between 0.5× and 2× on an existing clip.'
+    case 'addAudio': return typeof op.p.id === 'string' && typeof op.p.asset === 'string' && /^[\w-]{4,40}$/.test(op.p.asset) && typeof op.p.name === 'string' && num(op.p.anchor) && op.p.anchor >= 0 && op.p.anchor <= d && num(op.p.dur) && op.p.dur > 0 && num(op.p.vol) && op.p.vol >= 0 && op.p.vol <= 2 && !(st.audioClips ?? []).some(c => c.id === op.p.id) ? null : 'The audio clip is malformed.'
+    case 'updateAudio': return (st.audioClips ?? []).some(c => c.id === op.p.id) && (op.p.anchor == null || (num(op.p.anchor) && op.p.anchor >= 0 && op.p.anchor <= d)) && (op.p.vol == null || (num(op.p.vol) && op.p.vol >= 0 && op.p.vol <= 2)) ? null : 'That audio clip does not exist, or the change is invalid.'
+    case 'removeAudio': return (st.audioClips ?? []).some(c => c.id === op.p.id) ? null : 'That audio clip does not exist.'
     case 'trim': {
       const k = st.v1.findIndex(x => x.s === op.p.oldS && x.e === op.p.oldE)
       if (k < 0) return 'The clip being trimmed no longer exists. The timeline changed underneath.'
       if (!rangeOk(op.p.s, op.p.e, d)) return 'Trimmed clip would be empty or outside the recording.'
-      const prev = st.v1[k - 1], next = st.v1[k + 1]
-      if ((prev && op.p.s < prev.e) || (next && op.p.e > next.s)) return 'Trim would overlap a neighbouring clip.'
+      if (st.v1.some((o, j) => j !== k && op.p.s < o.e && op.p.e > o.s)) return 'Trim would overlap another clip.'
       return null
     }
     case 'addBroll': return num(op.p.anchor) && op.p.anchor >= 0 && op.p.anchor <= d && num(op.p.dur) && op.p.dur > 0 && op.p.dur < 60000 ? null : 'B-roll needs a valid position and a length under a minute.'
@@ -191,6 +232,7 @@ export function validateOp(st: TimelineState, op: NewOp, log: OpRecord[] = []): 
     case 'removeMarker': return st.markers.some(m => m.id === op.p.id) ? null : 'That marker does not exist.'
     case 'setState': return op.p.state && Array.isArray(op.p.state.v1) && op.p.state.v1.every(iv => rangeOk(iv.s, iv.e, d)) ? null : 'Snapshot is malformed.'
     case 'revertRun': return log.some(o => o.runId === op.p.runId) ? null : 'That AI run does not exist.'
+    case 'revertOps': return Array.isArray(op.p.ids) && op.p.ids.length > 0 && op.p.ids.length <= 500 && op.p.ids.every(id => typeof id === 'string' && log.some(o => o.id === id && o.type !== 'revertOps' && o.type !== 'revertRun')) ? null : 'Those edits do not exist.'
     case 'setAudio': {
       const a = op.p ?? {}
       if (a.studio !== undefined && typeof a.studio !== 'boolean') return 'Studio sound needs true or false.'
@@ -217,19 +259,27 @@ export function validateOp(st: TimelineState, op: NewOp, log: OpRecord[] = []): 
 }
 
 /* ---------- sequence mapping ---------- */
-export const seqDur = (r: Range[]) => r.reduce((a, iv) => a + iv.e - iv.s, 0)
+/** how long a clip lasts on the timeline */
+export const clipDur = (iv: Range) => (iv.e - iv.s) / (iv.speed ?? 1)
+export const seqDur = (r: Range[]) => r.reduce((a, iv) => a + clipDur(iv), 0)
 export function tlToSrc(r: Range[], t: number) {
   let acc = 0
-  for (const iv of r) { const d = iv.e - iv.s; if (t < acc + d) return iv.s + (t - acc); acc += d }
+  for (const iv of r) { const d = clipDur(iv); if (t < acc + d) return iv.s + (t - acc) * (iv.speed ?? 1); acc += d }
   const L = r[r.length - 1]; return L ? L.e - 1 : 0
 }
+/** Where a source moment plays on the timeline. A moment that was cut maps to where the next kept source plays.
+ *  Clips may be out of source order (moved) or sped up, so every clip is looked at. */
 export function srcToTl(r: Range[], ms: number) {
-  let acc = 0
-  for (const iv of r) { if (ms < iv.s) return acc; if (ms < iv.e) return acc + ms - iv.s; acc += iv.e - iv.s }
-  return acc
+  let acc = 0, next: { s: number; at: number } | null = null
+  for (const iv of r) {
+    if (ms >= iv.s && ms < iv.e) return acc + (ms - iv.s) / (iv.speed ?? 1)
+    if (iv.s > ms && (!next || iv.s < next.s)) next = { s: iv.s, at: acc }
+    acc += clipDur(iv)
+  }
+  return next ? next.at : acc
 }
 export function keptIn(r: Range[], ms: number) {
-  for (const iv of r) { if (ms >= iv.s && ms < iv.e) return true; if (iv.s > ms) return false }
+  for (const iv of r) if (ms >= iv.s && ms < iv.e) return true
   return false
 }
 export function removedBy(st: TimelineState, ms: number): By | null {
