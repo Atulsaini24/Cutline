@@ -10,7 +10,7 @@ import { Button } from '../components/ui'
 
 interface Worker { id: string; host: string; pid: number; role: string; concurrency: number; running: number; done: number; failed: number; alive: boolean; seenAgo: number; upFor: number; self: boolean }
 interface TypeRow { type: string; queued: number; running: number; done: number; failed: number; canceled: number; retried: number; p50: number | null; p95: number | null; waitP95: number | null }
-interface Status { at: number; workers: Worker[]; types: TypeRow[]; queued: number; running: number; yourFailures: { type: string; error: string; at: number }[]; runJobs: boolean }
+interface Status { at: number; workers: Worker[]; types: TypeRow[]; queued: number; running: number; yourFailures: { type: string; error: string; at: number }[]; runJobs: boolean; cpu?: { host: string; cores: number; slots: number; threads: number; fixed: boolean } }
 
 const dur = (ms: number | null) => ms == null ? '—' : ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60000)} m ${Math.round(ms / 1000) % 60} s`
 const ago = (ms: number) => ms < 60000 ? `${Math.round(ms / 1000)} s` : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${(ms / 3600000).toFixed(1)} h`
@@ -36,6 +36,7 @@ export default function StatusPage() {
           ))}
         </div>
         {!s.runJobs && <p className="mt-3 text-[12.5px] text-fog-400">This web server does not work jobs itself (RUN_JOBS=false); everything runs on separate workers.</p>}
+        {s.cpu && <p className="mt-3 text-[12.5px] text-fog-400 max-w-[720px]">CPU on this machine: <span className="text-fog-200">{s.cpu.cores} cores</span>, shared between up to {s.cpu.slots} encodes at once, so each ffmpeg uses <span className="text-fog-200">{s.cpu.threads} thread{s.cpu.threads > 1 ? 's' : ''}</span>{s.cpu.fixed ? ' (set by FFMPEG_THREADS)' : ''}. That keeps workers on one machine from fighting over the processor, but they still share it: for more speed, run workers on more machines.</p>}
 
         <h2 className="mt-8 mb-2 text-[15px] font-semibold flex items-center gap-2"><Server size={15} className="text-fog-400" />Workers</h2>
         <div className="overflow-x-auto rounded-xl border border-ink-700">

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ReviewCard } from './ReviewCard'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowUp, Lightbulb, X, Blend, Bookmark, Captions, Palette, Type, Check, Copy, Eye, EyeOff, Film, Hash, MapPin, Mic, Music, PenLine, Play, Send, ShieldCheck, Sparkle, Undo2, Volume2, VolumeX } from 'lucide-react'
+import { ArrowDownUp, Camera, Gauge, ArrowUp, Lightbulb, X, Blend, Bookmark, Captions, Palette, Type, Check, Copy, Eye, EyeOff, Film, Hash, MapPin, Mic, Music, PenLine, Play, Send, ShieldCheck, Sparkle, Undo2, Volume2, VolumeX } from 'lucide-react'
 import { toast } from 'sonner'
 import clsx from 'clsx'
 import { runStatus, useEditor, usePlayback, type ChatMsg } from '../../store/editor'
@@ -104,6 +104,9 @@ function Extras({ p }: { p: Plan }) {
   if (x.look) rows.push({ icon: <Palette size={13} />, text: x.look.look ? `${lookInfo(x.look.look)?.label} colour look: ${lookInfo(x.look.look)?.hint.toLowerCase()}` : 'Original colours' })
   if (x.captionLook) rows.push({ icon: <Captions size={13} />, text: `Caption look: ${Object.entries(x.captionLook).map(([k, v]) => CAP_KEY[k]?.(v) ?? k).join(', ')}` })
   x.texts?.forEach(t => rows.push({ icon: <Type size={13} />, text: `${t.kind === 'lower' ? 'Lower third' : t.kind === 'title' ? 'Title' : 'Callout'}: “${t.text}”${t.sub ? ` · ${t.sub}` : ''}`, at: t.at }))
+  if (x.arrange?.order?.length) rows.push({ icon: <ArrowDownUp size={13} />, text: `New clip order: ${x.arrange.order.length} clips moved into place` })
+  x.arrange?.speeds?.forEach(r => rows.push({ icon: <Gauge size={13} />, text: `${r.speed}× speed${r.speed < 1 ? ' (slow motion)' : ''}`, at: r.s }))
+  if (x.cams) rows.push({ icon: <Camera size={13} />, text: x.cams.why })
   x.chapters?.forEach(c => rows.push({ icon: <Bookmark size={13} />, text: `Chapter: ${c.label}`, at: c.at }))
   return (
     <div className="mt-2 grid gap-0.5">
@@ -118,6 +121,7 @@ function Extras({ p }: { p: Plan }) {
 }
 const extraCount = (p: Plan) => (p.extras?.captions ? (p.extras.captions.on !== undefined ? 1 : 0) + (p.extras.captions.style ? 1 : 0) : 0) + (p.extras?.broll?.length ?? 0) + (p.extras?.chapters?.length ?? 0) + (p.extras?.audio ? 1 : 0)
   + (p.extras?.transitions ? 1 : 0) + (p.extras?.look ? 1 : 0) + (p.extras?.captionLook ? 1 : 0) + (p.extras?.texts?.length ?? 0)
+  + (p.extras?.arrange?.order?.length ? 1 : 0) + (p.extras?.arrange?.speeds?.length ?? 0) + (p.extras?.cams ? 1 : 0)
 const CAP_KEY: Record<string, (v: unknown) => string> = {
   color: v => `colour ${v}`, accent: v => `highlight ${v}`, pos: v => `at the ${v}`, size: v => (v === 'L' ? 'bigger' : v === 'S' ? 'smaller' : 'medium size'),
   upper: v => (v ? 'capitals' : 'normal case'), box: v => (v ? 'background box' : 'no box'), chunk: v => (v ? `${v} word${v === 1 ? '' : 's'} at a time` : 'full lines'), anim: v => `${v} animation`, font: v => `${v} font`,

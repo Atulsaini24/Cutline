@@ -8,6 +8,8 @@ import { db, now } from './db'
 
 const rooms = new Map<string, Set<WebSocket>>()
 const users = new Map<string, Set<WebSocket>>()
+/** each socket's user and the projects it joined, so a removed member can be dropped at once */
+const sockets = new WeakMap<WebSocket, { userId: string; joined: Set<string> }>()
 
 let hub = false
 export function attachRealtime(server: Server) {
@@ -19,6 +21,7 @@ export function attachRealtime(server: Server) {
     if (!user) { ws.close(4401, 'unauthorized'); return }
     const mine = users.get(user.id) ?? new Set(); mine.add(ws); users.set(user.id, mine)
     const joined = new Set<string>(); let client = ''
+    sockets.set(ws, { userId: user.id, joined })
     ws.on('message', async raw => {
       try {
         const m = JSON.parse(String(raw))
@@ -72,8 +75,25 @@ export async function startRelay() {
     if (busy) return; busy = true
     void (async () => {
       const rows = (await db.prepare('SELECT * FROM events WHERE seq > ? ORDER BY seq LIMIT 500').all(last)) as { seq: number; project_id: string | null; user_id: string | null; body: string }[]
-      for (const r of rows) { last = Math.max(last, Number(r.seq)); const ev = JSON.parse(r.body); if (r.project_id) deliver(r.project_id, ev); else if (r.user_id) deliverUser(r.user_id, ev) }
+      for (const r of rows) { last = Math.max(last, Number(r.seq)); const ev = JSON.parse(r.body); if (r.project_id && ev.type === '__evict') doEvict(r.project_id, ev.userId); else if (r.project_id) deliver(r.project_id, ev); else if (r.user_id) deliverUser(r.user_id, ev) }
       if (++n % 120 === 0) await db.prepare('DELETE FROM events WHERE at < ?').run(now() - 120_000)
     })().catch(e => console.error('[realtime] relay poll failed:', e.message)).finally(() => { busy = false })
   }, 250).unref()
+}
+
+/** Someone was removed from a project: their open sockets stop receiving it (and can't send presence to it),
+ *  they are told so their editor can close, and everyone else drops their cursor. Works across processes. */
+export function evict(projectId: string, userId: string) {
+  if (!hub) return relay(projectId, null, { type: '__evict', userId })
+  doEvict(projectId, userId)
+}
+function doEvict(projectId: string, userId: string) {
+  const room = rooms.get(projectId); if (!room) return
+  for (const ws of [...room]) {
+    const info = sockets.get(ws); if (info?.userId !== userId) continue
+    room.delete(ws); info.joined.delete(projectId)
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'removed', projectId }))
+  }
+  const bye = JSON.stringify({ type: 'presence-leave', projectId, user: { id: userId }, all: true })
+  room.forEach(o => { if (o.readyState === WebSocket.OPEN) o.send(bye) })
 }

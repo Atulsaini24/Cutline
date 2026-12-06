@@ -5,6 +5,7 @@
 // Each worker heartbeats every few seconds, for itself and for the jobs it holds; a job whose heartbeat goes
 // stale (the worker crashed, was killed, or lost its machine) is put back in the queue for another worker.
 import os from 'node:os'
+import { setLocalJobs } from '../media/cpu'
 import crypto from 'node:crypto'
 import { db, id, isPostgres, json, now } from '../db'
 import { config } from '../config'
@@ -145,6 +146,9 @@ async function heartbeat() {
     if (w && h === host && !alive(Number(pid))) await requeueLost(j, 'its worker exited')
     else if (Number((j as any).heartbeat_at ?? (j as any).updated_at ?? 0) < t - STALE) await requeueLost(j, 'worker stopped responding')
   }
+  // threads per ffmpeg follow how many jobs the live workers on this machine may run together
+  const local = (await db.prepare('SELECT concurrency FROM workers WHERE host = ? AND heartbeat_at > ?').all(host, t - STALE)) as { concurrency: number }[]
+  setLocalJobs(local.reduce((a, w) => a + Number(w.concurrency || 0), 0) || config.jobConcurrency)
   // workers on this machine whose process is gone are marked down straight away (the status page shows them)
   for (const w of (await db.prepare('SELECT id, pid FROM workers WHERE host = ? AND heartbeat_at > ?').all(host, t - STALE)) as { id: string; pid: number }[])
     if (w.id !== WORKER_ID && !alive(Number(w.pid))) await db.prepare('UPDATE workers SET heartbeat_at = ? WHERE id = ?').run(t - STALE - 1, w.id)

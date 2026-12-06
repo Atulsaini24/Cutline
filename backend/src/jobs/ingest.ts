@@ -10,6 +10,7 @@ import { enqueue, onFinalFailure, register } from './queue'
 import { describeFrames, sampleFrames, visionOn } from '../ai/vision'
 import { buildIndex } from '../../../shared/analysis'
 import type { RawIndex } from '../../../shared/types'
+import { applyMontage } from './montage'
 
 const setProject = async (pid: string, fields: Record<string, unknown>) => {
   const keys = Object.keys(fields)
@@ -72,6 +73,8 @@ register('ingest', async ({ payload, progress, signal }) => {
   await db.prepare('UPDATE projects SET index_json = ?, asset_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(raw), JSON.stringify(asset), now(), pid)
   await setProject(pid, { status: 'ready' })
   emit(pid, { type: 'index', partial: false })
+  // a video made from clips and photos: its transitions, look, music and titles go in now (one AI run)
+  await applyMontage(pid).catch(e => console.warn('[montage]', (e as Error).message))
   progress(1, 'done')
   // what's on screen is worked out afterwards, so the editor opens without waiting for it
   if (info.hasVideo && visionOn()) await enqueue('vision', pid, { projectId: pid }, 2)

@@ -8,6 +8,7 @@ import Landing from './pages/Landing'
 
 const Projects = lazy(() => import('./pages/Projects'))
 const Ingest = lazy(() => import('./pages/Ingest'))
+const Montage = lazy(() => import('./pages/Montage'))
 const Editor = lazy(() => import('./pages/Editor'))
 const Exports = lazy(() => import('./pages/Exports'))
 const Status = lazy(() => import('./pages/Status'))
@@ -35,6 +36,8 @@ export default function App() {
           <Route path="/status" element={wrap(<Status />)} />
           <Route path="/settings" element={wrap(<Settings />)} />
           <Route path="/upload" element={wrap(<Ingest />)} />
+          <Route path="/montage" element={wrap(<Montage />)} />
+          <Route path="/montage/:id" element={wrap(<Montage />)} />
           <Route path="/editor" element={wrap(<Editor />)} />
           <Route path="/editor/:id" element={wrap(<Editor />)} />
           <Route path="/share/:id" element={wrap(<Share />)} />

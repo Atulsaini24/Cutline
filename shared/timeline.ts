@@ -2,6 +2,7 @@
 // append-only log; the current timeline is the result of replaying the active part of the log.
 // Shared by the browser (optimistic apply) and the server (authoritative validation).
 import type { Range } from './types'
+import { MAIN, sortCuts, type Angle, type CamCut, type Cams } from './multicam'
 import { CAPTION_STYLES, LOOK_IDS, TRANSITION_IDS, defaultFx, lookError, textError, type CaptionLook, type CaptionPreset, type CaptionTranslation, type Fx, type LookId, type TextOverlay, type TransitionKind } from './fx'
 
 export type Author = 'user' | 'agent'
@@ -26,7 +27,7 @@ export interface TimelineState {
   v1: Interval[]
   removed: Removed[]
   broll: BrollClip[]
-  cap: { on: boolean; style: CaptionStyle; edits: Record<number, string>; look?: Partial<CaptionLook>; tr?: CaptionTranslation | null }
+  cap: { on: boolean; style: CaptionStyle; edits: Record<number, string>; /** where each edited sentence was (source ms, its middle), so edits follow it if the transcript is redone */ anch?: Record<number, number>; look?: Partial<CaptionLook>; tr?: CaptionTranslation | null }
   shorts: Short[]
   markers: Marker[]
   audio: AudioMix
@@ -36,6 +37,8 @@ export interface TimelineState {
   texts: TextOverlay[]
   /** extra audio track */
   audioClips?: AudioClip[]
+  /** multi-cam: extra camera angles and which one is on screen when (see shared/multicam.ts) */
+  cams?: Cams
 }
 
 export type TimelineOp =
@@ -45,6 +48,11 @@ export type TimelineOp =
   | { type: 'addAudio'; p: AudioClip }
   | { type: 'updateAudio'; p: { id: string; anchor?: number; vol?: number } }
   | { type: 'removeAudio'; p: { id: string } }
+  | { type: 'addAngle'; p: { angle: Angle } }
+  | { type: 'updateAngle'; p: { id: string; offset?: number; name?: string } }
+  | { type: 'removeAngle'; p: { id: string } }
+  | { type: 'setCams'; p: { cuts: CamCut[] } }
+  | { type: 'camCut'; p: CamCut }
   | { type: 'deleteClip'; p: { s: number; e: number } }
   | { type: 'split'; p: { at: number } }
   | { type: 'trim'; p: { oldS: number; oldE: number; s: number; e: number } }
@@ -52,7 +60,7 @@ export type TimelineOp =
   | { type: 'addBroll'; p: BrollClip }
   | { type: 'removeBroll'; p: { id: string } }
   | { type: 'moveBroll'; p: { id: string; anchor: number } }
-  | { type: 'captionEdit'; p: { sent: number; text: string } }
+  | { type: 'captionEdit'; p: { sent: number; text: string; at?: number } }
   | { type: 'captionStyle'; p: { style: CaptionStyle } }
   | { type: 'captionsOn'; p: { on: boolean } }
   | { type: 'addShorts'; p: { shorts: Short[] } }
@@ -76,7 +84,7 @@ export type TimelineOp =
 export type OpRecord = TimelineOp & { id: string; version: number; author: Author; runId?: string | null; label: string; at: number; /** the account that made it, in shared projects */ by?: string }
 export type NewOp = TimelineOp & { author: Author; runId?: string | null; label: string }
 
-export const OP_TYPES = ['cut', 'deleteClip', 'split', 'trim', 'restore', 'addBroll', 'removeBroll', 'moveBroll', 'captionEdit', 'captionStyle', 'captionsOn', 'addShorts', 'removeShort', 'addMarker', 'removeMarker', 'setState', 'revertRun', 'revertOps', 'setAudio', 'setTransition', 'setTransitionAll', 'setTransitionLength', 'captionLook', 'captionTranslate', 'setLook', 'addText', 'updateText', 'removeText', 'moveClip', 'setSpeed', 'addAudio', 'updateAudio', 'removeAudio'] as const
+export const OP_TYPES = ['cut', 'deleteClip', 'split', 'trim', 'restore', 'addBroll', 'removeBroll', 'moveBroll', 'captionEdit', 'captionStyle', 'captionsOn', 'addShorts', 'removeShort', 'addMarker', 'removeMarker', 'setState', 'revertRun', 'revertOps', 'setAudio', 'setTransition', 'setTransitionAll', 'setTransitionLength', 'captionLook', 'captionTranslate', 'setLook', 'addText', 'updateText', 'removeText', 'moveClip', 'setSpeed', 'addAudio', 'updateAudio', 'removeAudio', 'addAngle', 'updateAngle', 'removeAngle', 'setCams', 'camCut'] as const
 
 export const initState = (duration: number): TimelineState => ({
   duration,
@@ -154,10 +162,15 @@ export function applyOp(st: TimelineState, op: OpRecord) {
     case 'addAudio': st.audioClips = [...(st.audioClips ?? []), { ...op.p }]; break
     case 'updateAudio': { const c = (st.audioClips ?? []).find(x => x.id === op.p.id); if (c) { if (op.p.anchor != null) c.anchor = op.p.anchor; if (op.p.vol != null) c.vol = op.p.vol } break }
     case 'removeAudio': st.audioClips = (st.audioClips ?? []).filter(x => x.id !== op.p.id); break
+    case 'addAngle': { const c = st.cams ?? { angles: [], cuts: [] }; st.cams = { ...c, angles: [...c.angles, { ...op.p.angle }] }; break }
+    case 'updateAngle': { const a = st.cams?.angles.find(x => x.id === op.p.id); if (a) { if (op.p.offset != null) a.offset = op.p.offset; if (op.p.name) a.name = op.p.name } break }
+    case 'removeAngle': if (st.cams) { const angles = st.cams.angles.filter(x => x.id !== op.p.id); st.cams = { angles, cuts: sortCuts(st.cams.cuts.filter(c => c.cam !== op.p.id)) } } break
+    case 'setCams': if (st.cams) st.cams = { ...st.cams, cuts: sortCuts(op.p.cuts) }; break
+    case 'camCut': if (st.cams) st.cams = { ...st.cams, cuts: sortCuts([...st.cams.cuts.filter(c => Math.abs(c.at - op.p.at) > 40), op.p]) }; break
     case 'addBroll': st.broll.push({ ...op.p, by }); break
     case 'removeBroll': st.broll = st.broll.filter(b => b.id !== op.p.id); break
     case 'moveBroll': { const b = st.broll.find(x => x.id === op.p.id); if (b) b.anchor = op.p.anchor; break }
-    case 'captionEdit': st.cap.edits[op.p.sent] = op.p.text; break
+    case 'captionEdit': st.cap.edits[op.p.sent] = op.p.text; if (typeof op.p.at === 'number') (st.cap.anch ??= {})[op.p.sent] = op.p.at; break
     case 'captionStyle': st.cap.style = op.p.style; st.cap.look = {}; break
     case 'captionsOn': st.cap.on = op.p.on; break
     case 'addShorts': op.p.shorts.forEach(x => st.shorts.push({ ...x, runId: op.runId ?? null })); break
@@ -191,6 +204,7 @@ export function replay(log: OpRecord[], cursor: number, duration: number) {
 
 /* ---------- validation: every op, especially agent ops, is checked before it lands ---------- */
 const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+const camOk = (st: TimelineState, c: CamCut) => !!c && num(c.at) && c.at >= 0 && c.at <= st.duration && (c.cam === MAIN || !!st.cams?.angles.some(a => a.id === c.cam))
 const rangeOk = (s: number, e: number, d: number) => num(s) && num(e) && s >= 0 && e <= d + 1 && s < e
 export function validateOp(st: TimelineState, op: NewOp, log: OpRecord[] = []): string | null {
   const d = st.duration
@@ -213,6 +227,11 @@ export function validateOp(st: TimelineState, op: NewOp, log: OpRecord[] = []): 
     case 'addAudio': return typeof op.p.id === 'string' && typeof op.p.asset === 'string' && /^[\w-]{4,40}$/.test(op.p.asset) && typeof op.p.name === 'string' && num(op.p.anchor) && op.p.anchor >= 0 && op.p.anchor <= d && num(op.p.dur) && op.p.dur > 0 && num(op.p.vol) && op.p.vol >= 0 && op.p.vol <= 2 && !(st.audioClips ?? []).some(c => c.id === op.p.id) ? null : 'The audio clip is malformed.'
     case 'updateAudio': return (st.audioClips ?? []).some(c => c.id === op.p.id) && (op.p.anchor == null || (num(op.p.anchor) && op.p.anchor >= 0 && op.p.anchor <= d)) && (op.p.vol == null || (num(op.p.vol) && op.p.vol >= 0 && op.p.vol <= 2)) ? null : 'That audio clip does not exist, or the change is invalid.'
     case 'removeAudio': return (st.audioClips ?? []).some(c => c.id === op.p.id) ? null : 'That audio clip does not exist.'
+    case 'addAngle': { const a = op.p?.angle; return a && typeof a.id === 'string' && /^ang_[\w-]{4,30}$/.test(a.id) && typeof a.name === 'string' && a.name.length <= 80 && num(a.offset) && Math.abs(a.offset) < 24 * 3600_000 && num(a.dur) && a.dur > 0 && num(a.conf) && !(st.cams?.angles ?? []).some(x => x.id === a.id) && (st.cams?.angles.length ?? 0) < 4 ? null : 'The camera angle is malformed, or there are already four.' }
+    case 'updateAngle': return st.cams?.angles.some(a => a.id === op.p.id) && (op.p.offset == null || (num(op.p.offset) && Math.abs(op.p.offset) < 24 * 3600_000)) && (op.p.name == null || (typeof op.p.name === 'string' && op.p.name.trim().length > 0 && op.p.name.length <= 80)) ? null : 'That camera angle does not exist, or the change is invalid.'
+    case 'removeAngle': return st.cams?.angles.some(a => a.id === op.p.id) ? null : 'That camera angle does not exist.'
+    case 'setCams': return st.cams?.angles.length && Array.isArray(op.p.cuts) && op.p.cuts.length <= 5000 && op.p.cuts.every(c => camOk(st, c)) ? null : 'A camera switch is invalid.'
+    case 'camCut': return st.cams?.angles.length && camOk(st, op.p) ? null : 'Add a camera angle first, then switch to it.'
     case 'trim': {
       const k = st.v1.findIndex(x => x.s === op.p.oldS && x.e === op.p.oldE)
       if (k < 0) return 'The clip being trimmed no longer exists. The timeline changed underneath.'
@@ -296,4 +315,20 @@ export function gapBefore(st: TimelineState, k: number): Range | null {
   if (k <= 0 || k >= st.v1.length) return null
   const a = st.v1[k - 1].e, b = st.v1[k].s
   return b - a > 5 ? { s: a, e: b } : null
+}
+
+/** Caption edits keyed by the sentence they belong to now. An edit made while the transcript was still being
+ *  processed is pinned to where its sentence was; when the full transcript renumbers the sentences, it moves to
+ *  whichever sentence covers that moment, instead of landing on a different line. */
+export function capEdits(st: Pick<TimelineState, 'cap'>, sents: { s: number; e: number }[]): Record<number, string> {
+  const { edits, anch } = st.cap
+  if (!anch || !sents.length) return edits
+  const out: Record<number, string> = {}
+  for (const [k, v] of Object.entries(edits)) {
+    const a = anch[Number(k)]
+    if (a == null) { if (!(Number(k) in out)) out[Number(k)] = v; continue }
+    let j = 0; while (j + 1 < sents.length && sents[j + 1].s <= a) j++
+    out[j] = v
+  }
+  return out
 }

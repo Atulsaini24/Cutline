@@ -58,3 +58,15 @@ test('timeline/source mapping round-trips across cuts', () => {
   for (let t = 0; t < seqDur(st.v1); t += 250) assert.equal(srcToTl(st.v1, tlToSrc(st.v1, t)), t)
   assert.deepEqual(keptPieces(st, 1000, 6000), [{ s: 1000, e: 2000 }, { s: 5000, e: 6000 }])
 })
+
+import { capEdits as remapCaps } from '../timeline'
+test('a caption edit follows its sentence when the full transcript renumbers the sentences', () => {
+  const st = initState(60000)
+  applyOp(st, { type: 'captionEdit', author: 'user', runId: null, label: 'x', id: 'ce1', version: 1, at: 0, p: { sent: 2, text: 'Fixed line', at: 25000 } } as any)
+  // partial transcript: sentence 2 covered 20–30 s; the full one splits the start, so that moment is sentence 4
+  const full = [{ s: 0, e: 5000 }, { s: 5000, e: 10000 }, { s: 10000, e: 15000 }, { s: 15000, e: 20000 }, { s: 20000, e: 30000 }]
+  assert.deepEqual(remapCaps(st, full), { 4: 'Fixed line' })
+  // an edit without a pin (older projects) stays where it was
+  applyOp(st, { type: 'captionEdit', author: 'user', runId: null, label: 'x', id: 'ce2', version: 2, at: 0, p: { sent: 1, text: 'Old' } } as any)
+  assert.deepEqual(remapCaps(st, full), { 4: 'Fixed line', 1: 'Old' })
+})

@@ -39,6 +39,8 @@ export function wordIdxAt(ms: number) {
   return ans
 }
 export function wordAt(ms: number): Word | null { const i = wordIdxAt(ms); return i >= 0 && ms < WORDS[i].e ? WORDS[i] : null }
+/** the middle of a sentence in the recording, which pins a caption edit to it */
+export const sentMid = (i: number) => { const s = INDEX?.sentences[i]; return s ? Math.round((s.s + s.e) / 2) : undefined }
 export function sentAt(ms: number): Sentence { let a = SENTS[0]; for (const s of SENTS) { if (s.s <= ms) a = s; else break } return a ?? { i: 0, spk: 'S1', tag: null, s: 0, e: 0, w: [] } }
 export function snippet(s: number, e: number) {
   const ws = WORDS.filter(w => w.s >= s - 5 && w.e <= e + 5).map(w => w.text)

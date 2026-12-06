@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, Clock, Film, LayoutGrid, List, Play, RotateCcw, Search, Trash2, UploadCloud } from 'lucide-react'
+import { AlertTriangle, Clock, Film, Images, LayoutGrid, List, Play, RotateCcw, Search, Trash2, UploadCloud } from 'lucide-react'
 import { toast } from 'sonner'
 import { useSession } from '../lib/session'
 import { mediaUrl, req, setPendingFile } from '../lib/api'
@@ -12,7 +12,7 @@ import { SENTS, SRC_DUR } from '../lib/sample'
 import { fmtShort } from '../lib/format'
 import { useEditor } from '../store/editor'
 
-interface Proj { key: string; title: string; meta: string; thumb: string; status: 'ready' | 'indexing' | 'exported' | 'failed'; progress?: number; when: string; remote?: boolean; error?: string | null }
+interface Proj { key: string; title: string; meta: string; thumb: string; status: 'ready' | 'indexing' | 'exported' | 'failed'; progress?: number; when: string; remote?: boolean; error?: string | null; montage?: boolean }
 const ago = (t: number) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'Just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago` }
 
 export default function Projects() {
@@ -27,7 +27,7 @@ export default function Projects() {
   const mode = useSession(s => s.mode)
   const [remote, setRemote] = useState<Proj[] | null>(null)
   const load = () => req('GET', '/projects').then(r => setRemote(r.projects.map((p: any): Proj => ({
-    key: p.id, title: p.title, remote: true, error: p.error,
+    key: p.id, title: p.title, remote: true, error: p.error, montage: !!p.montage,
     status: p.status === 'ready' ? 'ready' : p.status === 'failed' ? 'failed' : 'indexing',
     progress: Math.round(((p.job?.progress ?? 0) * 0.8 + (p.status === 'uploading' ? 0 : 0.2)) * 100),
     thumb: p.poster ? mediaUrl(p.poster) : thumbs[p.synthetic ? 0 : 4],
@@ -48,7 +48,7 @@ export default function Projects() {
   const startUpload = (name: string, size = 0, file?: File) => { setPendingFile(file ?? null); nav('/upload', { state: { name, size } }) }
   const onDrop = (e: DragEvent) => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files[0]; if (f) startUpload(f.name, f.size, f) }
   const open = (p: Proj) => {
-    if (p.remote) { if (p.status === 'ready') nav(`/editor/${p.key}`); else if (p.status === 'indexing') nav('/upload', { state: { projectId: p.key } }); else nav('/upload', { state: { projectId: p.key } }); return }
+    if (p.remote) { if (p.montage && p.status !== 'ready') { nav(`/montage/${p.key}`); return } if (p.status === 'ready') nav(`/editor/${p.key}`); else if (p.status === 'indexing') nav('/upload', { state: { projectId: p.key } }); else nav('/upload', { state: { projectId: p.key } }); return }
     p.status === 'indexing' ? startUpload('Interview with Priya, raw.mov') : nav('/editor')
   }
 
@@ -69,6 +69,7 @@ export default function Projects() {
         </div>
         <div className="sm:ml-auto flex gap-2 flex-wrap">
           <Button size="sm" variant="secondary" icon={<Film size={14} />} onClick={e => { e.preventDefault(); startUpload('Episode 15, raw recording.mp4') }}>Use a sample</Button>
+          {mode === 'online' && <Button size="sm" variant="secondary" icon={<Images size={14} />} onClick={e => { e.preventDefault(); nav('/montage') }}>Clips and photos into a video</Button>}
           <Button size="sm" variant="primary" onClick={e => { e.preventDefault(); fileRef.current?.click() }}>Choose file</Button>
         </div>
         <input ref={fileRef} type="file" accept="video/*" hidden onChange={e => { const f = e.target.files?.[0]; if (f) startUpload(f.name, f.size, f); e.target.value = '' }} />

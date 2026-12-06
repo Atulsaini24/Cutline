@@ -29,3 +29,17 @@ export async function assembleParts(uploadId: string, total: number, dest: strin
   await new Promise<void>(r => out.end(r))
   fs.rmSync(dirs.parts(uploadId), { recursive: true, force: true })
 }
+
+/** Stream a request body to a file without holding it in memory. Stops (and deletes the partial file) once it
+ *  passes `limit` bytes. Resolves with the number of bytes written. */
+export function saveBody(req: NodeJS.ReadableStream, dest: string, limit: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    ensure(path.dirname(dest)); const tmp = `${dest}.part-${Math.random().toString(36).slice(2)}`
+    const out = fs.createWriteStream(tmp); let n = 0, over = false, done = false
+    const fail = (e: Error) => { if (done) return; done = true; req.unpipe(out); out.destroy(); fs.rmSync(tmp, { force: true }); req.resume(); reject(e) }
+    req.on('data', (c: Buffer) => { n += c.length; if (n > limit && !over) { over = true; fail(Object.assign(new Error(`That file is over ${Math.round(limit / 1024 ** 2)} MB.`), { status: 413 })) } })
+    req.on('error', fail); out.on('error', fail)
+    out.on('finish', () => { if (done) return; done = true; fs.renameSync(tmp, dest); resolve(n) })
+    req.pipe(out)
+  })
+}

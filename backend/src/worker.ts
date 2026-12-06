@@ -9,6 +9,8 @@ import { startQueue, stopQueue, WORKER_ID } from './jobs/queue'
 import './jobs/ingest'
 import './jobs/render'
 import './jobs/style'
+import './jobs/angle'
+import './jobs/montage'
 
 await initDb()
 await startQueue('worker')

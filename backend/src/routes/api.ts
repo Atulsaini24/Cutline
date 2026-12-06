@@ -1,15 +1,18 @@
 import express, { Router, type Response } from 'express'
 import fs from 'node:fs'
+import { cpuInfo } from '../media/cpu'
 import path from 'node:path'
 import bcrypt from 'bcryptjs'
 import { z } from 'zod'
 import { checkPassword, createUser, requireUser, signToken, type AuthedRequest } from '../auth'
 import { config, providerDetails, providers } from '../config'
 import { db, id, isPostgres, json, now, type Asset, type ProjectRow } from '../db'
-import { emit } from '../realtime'
-import { assembleParts, dirs, ensure, extraAudioFile } from '../storage'
+import { emit, evict } from '../realtime'
+import { assembleParts, dirs, ensure, extraAudioFile, saveBody } from '../storage'
 import { cancelWhere, enqueue, publicJob, queueStats, type JobRow } from '../jobs/queue'
 import { styleFile } from '../jobs/style'
+import { angleFile, anglesDir } from '../jobs/angle'
+import { PHOTO_EXT, emptyMontage, montageFile, montageSummary, readMontage, thumbFile, writeMontage, type MontageFileRec } from '../jobs/montage'
 import { DEFAULT_RENDER_OPTIONS, publicRender, update as updateRender, type RenderOptions, type RenderRow } from '../jobs/render'
 import { commitOps, loadOps, OpError } from '../ops'
 import { planEdit, type Turn } from '../ai/agent'
@@ -34,6 +37,12 @@ const wrap = (fn: (req: AuthedRequest, res: Response) => unknown) => async (req:
     if (e instanceof z.ZodError) { res.status(400).json({ error: e.issues.map(i => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ') }); return }
     console.error(e); if (!res.headersSent) res.status(500).json({ error: 'Something went wrong on the server. Check the server log for details.' })
   }
+}
+/** Stream the request body to a file (see saveBody); a body over the limit is refused with 413. */
+const receive = async (req: AuthedRequest, dest: string, limit: number) => {
+  const declared = Number(req.headers['content-length'] ?? 0)
+  if (declared > limit) { req.resume(); throw new OpError(413, `That file is over ${Math.round(limit / 1024 ** 2)} MB.`) }
+  try { return await saveBody(req, dest, limit) } catch (e) { throw new OpError((e as any).status ?? 400, (e as Error).message) }
 }
 /** A project you own, or one shared with you to edit. */
 const own = async (req: AuthedRequest) => {
@@ -67,7 +76,7 @@ async function projectSummary(p: ProjectRow) {
   const renders = await count("SELECT COUNT(*) n FROM renders WHERE project_id = ? AND status = 'ready'", p.id)
   const job = (await db.prepare("SELECT * FROM jobs WHERE project_id = ? AND type = 'ingest' ORDER BY created_at DESC LIMIT 1").get(p.id)) as JobRow | undefined
   return { id: p.id, title: p.title, status: p.status, duration: p.duration, head: p.head, edits: opCount, renders, error: p.error, createdAt: p.created_at, updatedAt: p.updated_at,
-    poster: asset.poster ? mediaUrl(p.id, 'poster', p.updated_at) : null, synthetic: !!asset.synthetic, stats, job: job ? publicJob(job) : null,
+    poster: asset.poster ? mediaUrl(p.id, 'poster', p.updated_at) : null, synthetic: !!asset.synthetic, stats, montage: !!readMontage(p.id), job: job ? publicJob(job) : null,
     transcript: raw ? { source: raw.source, engine: raw.engine ?? null, note: raw.note ?? null } : null,
     asset: { fileName: asset.fileName, width: asset.width, height: asset.height, fps: asset.fps, codec: asset.codec, size: asset.size, hasVideo: asset.hasVideo !== false } }
 }
@@ -104,7 +113,7 @@ api.get('/ops/status', requireUser, wrap(async (req, res) => {
   })
   const mine = ((await db.prepare("SELECT j.type, j.error, j.updated_at FROM jobs j JOIN projects p ON p.id = j.project_id WHERE p.user_id = ? AND j.status = 'failed' AND j.updated_at > ? ORDER BY j.updated_at DESC LIMIT 5").all(req.user!.id, day)) as any[])
     .map(j => ({ type: j.type, error: String(j.error ?? '').slice(0, 200), at: Number(j.updated_at) }))
-  res.json({ at: t, workers, types: byType, queued: byType.reduce((a, x) => a + x.queued, 0), running: byType.reduce((a, x) => a + x.running, 0), yourFailures: mine, runJobs: config.runJobs })
+  res.json({ at: t, workers, types: byType, queued: byType.reduce((a, x) => a + x.queued, 0), running: byType.reduce((a, x) => a + x.running, 0), yourFailures: mine, runJobs: config.runJobs, cpu: cpuInfo() })
 }))
 api.get('/ai/status', requireUser, wrap(async (_req, res) => {
   const d = providerDetails()
@@ -208,7 +217,7 @@ api.delete('/projects/:id/members/:uid', requireUser, wrap(async (req, res) => {
   // the owner removes anyone; a member can leave
   if (p.user_id !== req.user.id && req.params.uid !== req.user.id) throw new OpError(403, 'Only the owner can remove other people.')
   await db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').run(p.id, req.params.uid)
-  const members = await membersOf(p); emit(p.id, { type: 'members', members, removed: req.params.uid }); res.json({ members })
+  const members = await membersOf(p); emit(p.id, { type: 'members', members, removed: req.params.uid }); evict(p.id, req.params.uid); res.json({ members })
 }))
 api.delete('/projects/:id', requireUser, wrap(async (req, res) => {
   const p = await ownerOnly(req); await deleteProjectFiles(p.id)
@@ -329,11 +338,13 @@ api.get('/projects/:id/audio/:asset', requireUser, wrap(async (req, res) => {
   res.sendFile(f, { headers: { 'Cache-Control': 'private, max-age=86400' } })
 }))
 /* Match a reference style: upload a video you made or have rights to; it is measured and then deleted. */
-api.post('/projects/:id/style', requireUser, rateLimit('style reference', 10, 60 * 60_000, userKey), express.raw({ type: () => true, limit: '500mb' }), wrap(async (req, res) => {
+api.post('/projects/:id/style', requireUser, rateLimit('style reference', 10, 60 * 60_000, userKey), wrap(async (req, res) => {
   const p = await own(req)
-  const body = req.body as Buffer; if (!Buffer.isBuffer(body) || body.length < 10_000) throw new OpError(400, 'Send the reference video as the request body.')
   const name = String(req.query.name ?? 'reference').replace(/[^\w .()-]+/g, '').slice(0, 80) || 'reference'
-  const file = path.join(ensure(path.join(dirs.project(p.id), 'style-in')), `${id('ref_')}.bin`); fs.writeFileSync(file, body)
+  const file = path.join(ensure(path.join(dirs.project(p.id), 'style-in')), `${id('ref_')}.bin`)
+  // streamed to disk, so a large reference never sits in memory
+  const size = await receive(req, file, 500 * 1024 ** 2)
+  if (size < 10_000) { fs.rmSync(file, { force: true }); throw new OpError(400, 'Send the reference video as the request body.') }
   const jobId = await enqueue('style', p.id, { projectId: p.id, file, name }, 1)
   res.json({ jobId })
 }))
@@ -343,6 +354,72 @@ api.get('/projects/:id/style', requireUser, wrap(async (req, res) => {
   res.json({ profile: fs.existsSync(styleFile(p.id)) ? json(fs.readFileSync(styleFile(p.id), 'utf8'), null) : null, job: job ? publicJob(job) : null, vision: visionOn() })
 }))
 api.delete('/projects/:id/style', requireUser, wrap(async (req, res) => { const p = await own(req); fs.rmSync(styleFile(p.id), { force: true }); res.json({ ok: true }) }))
+/* ---------- multi-cam: extra camera angles (see jobs/angle.ts) ---------- */
+api.post('/projects/:id/angles', requireUser, rateLimit('camera angle', 20, 60 * 60_000, userKey), wrap(async (req, res) => {
+  const p = await own(req)
+  if (!p.index_json) { req.resume(); throw new OpError(409, 'Wait until the main recording has been processed, then add angles.') }
+  const { state } = replay(await loadOps(p.id), p.head, p.duration)
+  if ((state.cams?.angles.length ?? 0) >= 4) { req.resume(); throw new OpError(400, 'A project can have up to four extra camera angles.') }
+  const name = (String(req.query.name ?? 'Angle').replace(/[^\w .()-]+/g, '').replace(/\.[a-z0-9]{2,4}$/i, '').slice(0, 60) || 'Angle').trim()
+  const ext = path.extname(String(req.query.name ?? '')).toLowerCase() || '.mp4'
+  if (!MEDIA_EXT.includes(ext)) { req.resume(); throw new OpError(415, 'Add a video file as a camera angle.') }
+  const aid = id('ang_'); const file = path.join(ensure(anglesDir(p.id)), aid + ext)
+  await receive(req, file, config.maxUpload)
+  res.json({ angleId: aid, jobId: await enqueue('angle', p.id, { projectId: p.id, angleId: aid, name, userId: req.user.id }, 2) })
+}))
+api.get('/projects/:id/angles/:aid/proxy', requireUser, wrap(async (req, res) => {
+  const p = await own(req); const f = angleFile(p.id, req.params.aid, 'proxy')
+  if (!f) throw new OpError(404, 'Not ready yet.')
+  res.sendFile(f, { headers: { 'Cache-Control': 'private, max-age=3600' } })
+}))
+/* ---------- make a video from clips and photos (see jobs/montage.ts) ---------- */
+api.get('/projects/:id/montage', requireUser, wrap(async (req, res) => {
+  const p = await own(req)
+  const job = (await db.prepare("SELECT * FROM jobs WHERE project_id = ? AND type = 'montage' ORDER BY created_at DESC LIMIT 1").get(p.id)) as JobRow | undefined
+  res.json({ montage: montageSummary(p.id), job: job ? publicJob(job) : null, ai: config.llm.id !== 'none', vision: visionOn() })
+}))
+api.post('/projects/:id/montage/files', requireUser, rateLimit('montage upload', 300, 60 * 60_000, userKey), wrap(async (req, res) => {
+  const p = await own(req)
+  const name = String(req.query.name ?? 'file').replace(/[^\w .()-]+/g, '').slice(0, 120) || 'file'
+  const ext = path.extname(name).toLowerCase()
+  const kind = PHOTO_EXT.includes(ext) ? 'photo' : MEDIA_EXT.includes(ext) ? 'video' : null
+  if (!kind) { req.resume(); throw new OpError(415, `“${ext || 'no extension'}” files can’t go in a video. Add clips (MP4, MOV, WebM…) or photos (JPG, PNG, WebP).`) }
+  const st = readMontage(p.id) ?? emptyMontage()
+  if (st.files.length >= 60) { req.resume(); throw new OpError(400, 'A video can be made from at most 60 files.') }
+  const rec: MontageFileRec = { id: id('m_'), name, ext, kind, size: 0 }
+  const file = montageFile(p.id, rec)
+  rec.size = await receive(req, file, kind === 'photo' ? 40 * 1024 ** 2 : Math.min(config.maxUpload, 4 * 1024 ** 3))
+  const info = await probe(file).catch(() => null)
+  if (!info?.hasVideo) { fs.rmSync(file, { force: true }); throw new OpError(400, `“${name}” isn’t a ${kind} FFmpeg can read.`) }
+  await run('ffmpeg', ['-y', ...(kind === 'video' ? ['-ss', String(Math.min(1, info.duration / 3000))] : []), '-i', file, '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '5', thumbFile(p.id, rec.id)]).catch(() => {})
+  const fresh = readMontage(p.id) ?? emptyMontage(); fresh.files.push(rec); writeMontage(p.id, fresh)
+  res.json({ file: rec, dur: kind === 'video' ? info.duration : 0, w: info.width, h: info.height })
+}))
+api.get('/projects/:id/montage/files/:fid/thumb', requireUser, wrap(async (req, res) => {
+  const p = await own(req); if (!/^m_[\w-]{4,30}$/.test(req.params.fid)) throw new OpError(400, 'Bad file id.')
+  const f = thumbFile(p.id, req.params.fid); if (!fs.existsSync(f)) throw new OpError(404, 'No thumbnail.')
+  res.sendFile(f, { headers: { 'Cache-Control': 'private, max-age=86400' } })
+}))
+api.delete('/projects/:id/montage/files/:fid', requireUser, wrap(async (req, res) => {
+  const p = await own(req); const st = readMontage(p.id); const f = st?.files.find(x => x.id === req.params.fid)
+  if (!st || !f) throw new OpError(404, 'No such file.')
+  fs.rmSync(montageFile(p.id, f), { force: true }); fs.rmSync(thumbFile(p.id, f.id), { force: true })
+  st.files = st.files.filter(x => x.id !== f.id); writeMontage(p.id, st); res.json({ files: st.files })
+}))
+api.patch('/projects/:id/montage/order', requireUser, wrap(async (req, res) => {
+  const p = await own(req); const b = z.object({ ids: z.array(z.string()).max(60) }).parse(req.body)
+  const st = readMontage(p.id); if (!st) throw new OpError(404, 'No files yet.')
+  const pos = new Map(b.ids.map((x, k) => [x, k])); st.files.sort((a, c) => (pos.get(a.id) ?? 999) - (pos.get(c.id) ?? 999)); writeMontage(p.id, st)
+  res.json({ files: st.files })
+}))
+api.post('/projects/:id/montage', requireUser, rateLimit('montage', 20, 60 * 60_000, userKey), wrap(async (req, res) => {
+  const p = await own(req); const b = z.object({ prompt: z.string().max(1000), aspect: z.enum(['16:9', '9:16', '1:1']).nullish() }).parse(req.body)
+  const st = readMontage(p.id); if (!st?.files.length) throw new OpError(400, 'Add some clips or photos first.')
+  if (await count("SELECT COUNT(*) n FROM jobs WHERE project_id = ? AND type IN ('montage', 'ingest') AND status IN ('queued', 'claimed', 'running')", p.id)) throw new OpError(409, 'This video is already being made.')
+  st.prompt = b.prompt.trim(); st.aspect = b.aspect ?? null; st.applied = false; writeMontage(p.id, st)
+  await db.prepare("UPDATE projects SET status = 'indexing', error = NULL, updated_at = ? WHERE id = ?").run(now(), p.id)
+  res.json({ jobId: await enqueue('montage', p.id, { projectId: p.id }, 2) })
+}))
 api.post('/projects/:id/ops', requireUser, wrap(async (req, res) => {
   const p = await own(req)
   const b = z.object({ baseHead: z.number().int().min(0), ops: z.array(opSchema).min(1).max(500), clientId: z.string().max(40).optional(), rebase: z.boolean().optional() }).parse(req.body)

@@ -13,6 +13,8 @@ import { securityHeaders } from './security'
 import { localWhisperAvailable } from './ai/transcribe'
 import './jobs/ingest'
 import './jobs/style'
+import './jobs/angle'
+import './jobs/montage'
 import { sweepStorage } from './jobs/render'
 import { seed } from './seed'
 

@@ -3,13 +3,14 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { useEditor, usePlayback } from '../../store/editor'
 import { drawCue, drawText, drawTransition, finishLook, lookFilter } from '../../lib/fxdraw'
 import { captionCues, cueAt, resolveLook, seamTransitions } from '../../../../shared/fx'
-import { amp, INDEX, isSample, SENTS, sentAt, speaker, wordAt } from '../../lib/sample'
+import { amp, INDEX, isSample, SENTS, sentAt, sentMid, speaker, wordAt } from '../../lib/sample'
 import clsx from 'clsx'
 import { route, setStudio, stopAll, syncExtras, syncMusic } from '../../lib/audio'
-import { keptIn, srcToTl, tlToSrc } from '../../lib/timeline'
+import { capEdits, keptIn, srcToTl, tlToSrc } from '../../lib/timeline'
 import { mediaUrl } from '../../lib/api'
 import { BROLL_LIBRARY } from '../../../../shared/sample'
 import { focusFor } from '../../../../shared/reframe'
+import { camAt } from '../../../../shared/multicam'
 
 const base = (((import.meta as any).env?.BASE_URL as string) ?? '/') + 'media/'
 /** Footage for the built-in demo episode: the two-host studio take, plus B-roll shots. */
@@ -47,11 +48,12 @@ function cover(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, W: number, H:
 /** The program monitor: the project's proxy video, or for the demo episode the real studio footage kept in step with the timeline. */
 export default function Preview() {
   const stage = useRef<HTMLDivElement>(null); const canvas = useRef<HTMLCanvasElement>(null)
-  const seq = useEditor(s => s.seq); const tl = useEditor(s => s.tl); const proxy = useEditor(s => s.media.proxy)
+  const seq = useEditor(s => s.seq); const tl = useEditor(s => s.tl); const proxy = useEditor(s => s.media.proxy); const srcAR = useEditor(s => (s.media.proxy && s.media.ar) || 16 / 9)
   const vertical = seq !== 'main'
   const [box, setBox] = useState({ w: 640, h: 360 })
   const [spk, setSpk] = useState('M')
   const [buffering, setBuffering] = useState(false)
+  const [camName, setCamName] = useState<string | null>(null)
   const pool = useRef(new Map<string, HTMLVideoElement>())
   const repaint = useRef<() => void>(() => {})
   // double-click a caption in the player to fix its words right there
@@ -63,13 +65,13 @@ export default function Preview() {
     usePlayback.getState().setPlaying(false)
     const st = useEditor.getState(); const s = SENTS[cue.sent]
     const kept = s ? s.w.filter(w => keptIn(st.ranges(), (w.s + w.e) / 2) && w.text !== '(speech)').map(w => w.text).join(' ') : ''
-    setCapEdit({ sent: cue.sent, text: st.tl.cap.tr?.lines[cue.sent] ?? st.tl.cap.edits[cue.sent] ?? kept, pos })
+    setCapEdit({ sent: cue.sent, text: st.tl.cap.tr?.lines[cue.sent] ?? capEdits(st.tl, INDEX.sentences)[cue.sent] ?? kept, pos })
   }
   const saveCapEdit = (v: string) => {
     if (!capEdit) return
     const text = v.trim(); const tr = useEditor.getState().tl.cap.tr
     if (text !== capEdit.text && tr) { useEditor.getState().commit([{ type: 'captionTranslate', author: 'user', label: `Edited ${tr.lang} caption`, p: { tr: { ...tr, lines: { ...tr.lines, [capEdit.sent]: text } } } }]); setCapEdit(null); return }
-    if (text !== capEdit.text) useEditor.getState().commit([{ type: 'captionEdit', author: 'user', label: `Edited caption “${text.slice(0, 28)}${text.length > 28 ? '…' : ''}”`, p: { sent: capEdit.sent, text } }])
+    if (text !== capEdit.text) useEditor.getState().commit([{ type: 'captionEdit', author: 'user', label: `Edited caption “${text.slice(0, 28)}${text.length > 28 ? '…' : ''}”`, p: { sent: capEdit.sent, text, at: sentMid(capEdit.sent) } }])
     setCapEdit(null)
   }
   const clip = (name: string) => {
@@ -85,9 +87,17 @@ export default function Preview() {
 
   useLayoutEffect(() => {
     const el = stage.current; if (!el) return
-    const measure = () => { const ar = vertical ? 9 / 16 : 16 / 9; const W = el.clientWidth, H = el.clientHeight; let w = W, h = W / ar; if (h > H) { h = H; w = H * ar } setBox({ w: Math.floor(w), h: Math.floor(h) }) }
+    const measure = () => { const ar = vertical ? 9 / 16 : srcAR; const W = el.clientWidth, H = el.clientHeight; let w = W, h = W / ar; if (h > H) { h = H; w = H * ar } setBox({ w: Math.floor(w), h: Math.floor(h) }) }
     measure(); const ro = new ResizeObserver(measure); ro.observe(el); return () => ro.disconnect()
-  }, [vertical])
+  }, [vertical, srcAR])
+  // the main edit keeps the recording's own shape: a vertical or square recording isn't cropped to 16:9
+  useEffect(() => {
+    if (!proxy) return
+    const v = clip(mediaUrl(proxy))
+    const read = () => { if (!v.videoWidth || !v.videoHeight) return; const ar = Math.round(v.videoWidth / v.videoHeight * 1000) / 1000; const m = useEditor.getState().media; if (m.ar !== ar) useEditor.setState({ media: { ...m, ar } }) }
+    if (v.readyState >= 1) read(); else v.addEventListener('loadedmetadata', read, { once: true })
+    return () => v.removeEventListener('loadedmetadata', read)
+  }, [proxy])
 
   useEffect(() => {
     const cv = canvas.current!; const dpr = Math.min(devicePixelRatio || 1, 2)
@@ -116,7 +126,7 @@ export default function Preview() {
     // the creative layer for this version of the edit: caption cues, transitions and text, all in timeline ms
     const st0 = useEditor.getState(); const r0 = st0.ranges()
     const look = resolveLook(st0.tl.cap.style, st0.tl.cap.look, vertical)
-    const cues = st0.tl.cap.on || vertical ? captionCues(INDEX, r0, look, st0.tl.cap.edits, st0.tl.cap.tr?.lines) : []
+    const cues = st0.tl.cap.on || vertical ? captionCues(INDEX, r0, look, capEdits(st0.tl, INDEX.sentences), st0.tl.cap.tr?.lines) : []
     cuesRef.current = { cues, pos: look.pos }
     const seams = seamTransitions(r0, st0.tl.fx)
     const texts = vertical ? [] : (st0.tl.texts ?? []).map(o => ({ o, a: srcToTl(r0, o.at) }))
@@ -164,13 +174,19 @@ export default function Preview() {
         ctx.filter = lookFilter(grade); painted = bv.readyState >= 2 && cover(ctx, bv, W, H); ctx.filter = 'none'
         if (!painted) { ctx.fillStyle = '#071012'; ctx.fillRect(0, 0, W, H) }
       } else {
-        pool.current.forEach(v => { if (v !== main && v !== voice && !v.paused) v.pause() })
+        // multi-cam: the picture from the camera on screen, the sound from the main recording
+        const cam = !demo && pid ? camAt(st.tl.cams, src) : null
+        const camV = cam ? clip(mediaUrl(`/projects/${pid}/angles/${cam.id}/proxy`)) : null
+        pool.current.forEach(v => { if (v !== main && v !== voice && v !== camV && !v.paused) v.pause() })
         main.muted = demo
         sync(main, src, live, pb.rate * sp, demo)
+        if (camV && cam) { camV.muted = true; sync(camV, src - cam.offset, live, pb.rate * sp, false) }
+        setCamName(n => n === (cam?.name ?? null) ? n : cam?.name ?? null)
         // Shorts follow the action: one steady crop per clip, the same one the export uses (shared/reframe.ts)
         const iv = vertical && !demo ? r.find(x => src >= x.s && src < x.e) : undefined
         const cx = vertical ? (demo ? SPK_X[s.spk] ?? .5 : iv ? focusFor(INDEX?.focus, iv.s, iv.e) : .5) : .5
-        ctx.filter = lookFilter(grade); painted = main.readyState >= 2 && cover(ctx, main, W, H, cx); ctx.filter = 'none'
+        const pic = camV && camV.readyState >= 2 ? camV : main
+        ctx.filter = lookFilter(grade); painted = pic.readyState >= 2 && cover(ctx, pic, W, H, cx); ctx.filter = 'none'
         if (!painted) { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#122327'); g.addColorStop(1, '#061012'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H) }
       }
       finishLook(ctx, W, H, grade, vertical)
@@ -185,6 +201,8 @@ export default function Preview() {
     frameGrab.current = (w, h) => {
       const t = usePlayback.getState().t; const st = useEditor.getState(); const r = st.ranges()
       let v: HTMLVideoElement = main
+      const cam = !demo && st.projectId ? camAt(st.tl.cams, tlToSrc(r, t)) : null
+      if (cam) { const cv2 = clip(mediaUrl(`/projects/${st.projectId}/angles/${cam.id}/proxy`)); if (cv2.readyState >= 2) v = cv2 }
       if (!vertical) for (const b of st.tl.broll) { const a = srcToTl(r, b.anchor); if (t >= a && t < a + b.dur) v = clip(brollSrc(b.asset)) }
       if (v.readyState < 2) return null
       const out = document.createElement('canvas'); out.width = w; out.height = h; const c = out.getContext('2d')!
@@ -226,6 +244,7 @@ export default function Preview() {
         </div>
         <div className="absolute top-2.5 left-2.5 flex gap-1.5 font-mono text-[10.5px] tracking-[0.06em] uppercase">
           <span className="rounded-[3px] bg-black/55 backdrop-blur px-1.5 py-0.5 text-fog-100/90">{vertical ? 'Short · 9:16' : proxy ? 'Proxy 540p' : 'Program'}</span>
+          {camName && <span className="rounded-[3px] bg-lilac-400/80 text-ink-950 px-1.5 py-0.5">Cam: {camName}</span>}
           <AnimatePresence mode="wait"><motion.span key={spk} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} className="rounded-[3px] bg-black/55 backdrop-blur px-1.5 py-0.5" style={{ color: sp.color }}>{sp.name}</motion.span></AnimatePresence>
         </div>
         {buffering && <span className="absolute inset-0 grid place-items-center pointer-events-none"><span className="w-8 h-8 rounded-full border-2 border-white/70 border-r-transparent animate-spin" /></span>}

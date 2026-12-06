@@ -10,7 +10,7 @@
     "bench": "tsx src/dev/bench.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx src/selftest.ts",
-    "test:unit": "tsx --test ../shared/tests/timeline.test.ts ../shared/tests/planner.test.ts ../shared/tests/pacing.test.ts ../shared/tests/fx.test.ts ../shared/tests/reframe.test.ts ../shared/tests/visual.test.ts ../shared/tests/undo.test.ts ../shared/tests/similar.test.ts ../shared/tests/review.test.ts ../shared/tests/retention.test.ts ../shared/tests/arrange.test.ts ../shared/tests/style.test.ts src/tests/ai.test.ts",
+    "test:unit": "tsx --test ../shared/tests/timeline.test.ts ../shared/tests/planner.test.ts ../shared/tests/pacing.test.ts ../shared/tests/fx.test.ts ../shared/tests/reframe.test.ts ../shared/tests/visual.test.ts ../shared/tests/undo.test.ts ../shared/tests/similar.test.ts ../shared/tests/review.test.ts ../shared/tests/retention.test.ts ../shared/tests/arrange.test.ts ../shared/tests/style.test.ts ../shared/tests/multicam.test.ts ../shared/tests/montage.test.ts src/tests/ai.test.ts",
     "mock-ai": "tsx src/dev/mock-ai.ts"
   },
   "dependencies": {

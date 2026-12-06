@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { toast } from 'sonner'
 import { buildPlan, intentIsEmpty, parseIntent, planHasEdits, RULES_HELP, type Plan } from '../lib/agent'
-import { replayNow, seqDur, srcToTl, tlToSrc, keptIn, type NewOp, type OpRecord, type Range, type TimelineState } from '../lib/timeline'
+import { capEdits, replayNow, seqDur, srcToTl, tlToSrc, keptIn, type NewOp, type OpRecord, type Range, type TimelineState } from '../lib/timeline'
 import { loadIndex, SAMPLE_RAW, SENTS, snippet, WORDS } from '../lib/sample'
 import { clone, fmt } from '../lib/format'
 import { ApiError, clientId, onEvent, req, subscribe } from '../lib/api'
@@ -12,6 +12,8 @@ import { INDEX } from '../lib/sample'
 import { activeChanges, describeUndo } from '../../../shared/undo'
 import { similarTo } from '../../../shared/similar'
 import { reviewEdit, type Issue } from '../../../shared/review'
+import { arrangeOps } from '../../../shared/arrange'
+import { applyOp, validateOp } from '../../../shared/timeline'
 
 export interface ChatMsg {
   id: string; role: 'user' | 'agent'; kind?: 'text' | 'working' | 'plan' | 'run' | 'discarded' | 'answer' | 'review'
@@ -35,7 +37,8 @@ interface EditorStore extends Persisted {
   projectId: string | null
   status: 'idle' | 'loading' | 'ready' | 'error'
   loadError: string | null
-  media: { proxy: string | null; poster: string | null; synthetic: boolean }
+  /** ar: the recording's width / height once its video has loaded (a montage can be vertical or square) */
+  media: { proxy: string | null; poster: string | null; synthetic: boolean; ar?: number }
   tl: TimelineState
   reverted: Set<string>
   seq: string
@@ -192,8 +195,13 @@ export const useEditor = create<EditorStore>((set, get) => {
             // people on a shared project: cursors, arrivals, leaving
             if (m.type === 'presence') { if (m.client !== clientId) set({ peers: { ...get().peers, [m.client]: { ...m.user, client: m.client, seq: m.seq, t: m.t, sel: m.sel, playing: m.playing, ai: m.ai, at: Date.now() } } }); return }
             if (m.type === 'presence-leave') { const ps = { ...get().peers }; for (const k of Object.keys(ps)) if (ps[k].id === m.user.id && (!m.client || k === m.client)) delete ps[k]; set({ peers: ps }); return }
+            if (m.type === 'removed' || (m.type === 'members' && m.removed && m.removed === get().me)) {
+              if (get().status === 'error') return
+              set({ status: 'error', loadError: 'You were removed from this project.', peers: {} }); toast.error('You were removed from this project', { description: 'The owner stopped sharing it with you.' }); return
+            }
             if (m.type === 'members') {
-              if (m.removed && m.removed === get().me) { set({ status: 'error', loadError: 'You were removed from this project.' }); return }
+              // someone else was removed: their cursor goes now, not on the next reload
+              if (m.removed) { const ps = { ...get().peers }; for (const k of Object.keys(ps)) if (ps[k].id === m.removed) delete ps[k]; set({ members: m.members, peers: ps }); return }
               set({ members: m.members }); return
             }
             if (m.clientId === clientId) return
@@ -294,7 +302,7 @@ export const useEditor = create<EditorStore>((set, get) => {
     translateCaptions: async (lang) => {
       const s = get()
       if (!lang) { if (s.tl.cap.tr) s.commit([{ type: 'captionTranslate', author: 'user', label: 'Captions back in the original language', p: { tr: null } }]); return true }
-      const lines = SENTS.map(x => ({ i: x.i, text: s.tl.cap.edits[x.i] ?? x.w.filter(w => w.text !== '(speech)').map(w => w.text).join(' ') })).filter(l => l.text.trim())
+      const lines = SENTS.map(x => ({ i: x.i, text: capEdits(s.tl, INDEX.sentences)[x.i] ?? x.w.filter(w => w.text !== '(speech)').map(w => w.text).join(' ') })).filter(l => l.text.trim())
       try {
         const r = await req<{ lang: string; lines: Record<number, string>; missing: number }>('POST', '/translate', { lang, lines })
         get().commit([{ type: 'captionTranslate', author: 'agent', label: `Captions translated to ${lang}`, p: { tr: { lang, lines: r.lines } } }])
@@ -402,6 +410,12 @@ export const useEditor = create<EditorStore>((set, get) => {
       const ops: NewOp[] = items.map(x => ({ type: 'cut', author: 'agent', runId, label: `${x.group}: “${snippet(x.s, x.e)}”`, p: { s: x.s, e: x.e } }))
       if (m.plan.shorts.length) ops.push({ type: 'addShorts', author: 'agent', runId, label: `Created ${m.plan.shorts.length} Shorts`, p: { shorts: m.plan.shorts } })
       const x = m.plan.extras ?? {}
+      if (x.arrange && (x.arrange.order?.length || x.arrange.speeds?.length)) {
+        // the new order and speeds land after the cuts, so work them out against the timeline as it will be then
+        const sim = clone(s.tl); ops.forEach((o, i) => { if (!validateOp(sim, o)) applyOp(sim, { ...o, id: 'sim' + i, version: 0, at: 0 } as any) })
+        ops.push(...arrangeOps(sim, x.arrange, runId))
+      }
+      if (x.cams?.cuts) ops.push({ type: 'setCams', author: 'agent', runId, label: `Cameras: ${x.cams.why}`, p: { cuts: x.cams.cuts } })
       if (x.captions?.on !== undefined) ops.push({ type: 'captionsOn', author: 'agent', runId, label: x.captions.on ? 'Captions on' : 'Captions off', p: { on: x.captions.on } })
       if (x.captions?.style) ops.push({ type: 'captionStyle', author: 'agent', runId, label: `Caption style: ${x.captions.style}`, p: { style: x.captions.style } })
       x.broll?.forEach((b, i) => ops.push({ type: 'addBroll', author: 'agent', runId, label: `B-roll: ${b.reason}`, p: { id: `b${runN}x${i}${uid()}`, asset: b.asset, anchor: b.at, dur: b.dur } }))

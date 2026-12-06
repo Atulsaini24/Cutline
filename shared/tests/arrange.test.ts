@@ -58,3 +58,26 @@ test('extra audio clips are added, moved, and validated', () => {
   assert.equal(replay(log, 1, 30000).state.audioClips?.length, 1)
   assert.equal(replay(log, 2, 30000).state.audioClips?.length, 0)
 })
+
+import { arrangeOps } from '../arrange'
+const run = (st: ReturnType<typeof initState>, ops: NewOp[]) => { for (const o of ops) { assert.equal(validateOp(st, o), null); applyOp(st, rec(o)) } }
+test('a planned clip order becomes moves that land the clips in that order', () => {
+  const st = three()
+  const ops = arrangeOps(st, { order: [{ s: 20000, e: 30000 }, { s: 0, e: 9000 }, { s: 10000, e: 19000 }] }, 'r1')
+  run(st, ops)
+  assert.deepEqual(st.v1.map(x => x.s), [20000, 0, 10000])
+  assert.ok(ops.every(o => o.runId === 'r1'))
+})
+test('a speed change inside a clip splits it first and only speeds up that stretch', () => {
+  const st = three()
+  run(st, arrangeOps(st, { speeds: [{ s: 3000, e: 6000, speed: 2 }] }, null))
+  const sped = st.v1.filter(x => x.speed === 2)
+  assert.deepEqual(sped.map(x => [x.s, x.e]), [[3000, 6000]])
+  assert.equal(seqDur(st.v1), 28000 - 1500)
+})
+test('order entries still match after cuts have trimmed the clips', () => {
+  const st = three()
+  applyOp(st, rec({ type: 'cut', p: { s: 0, e: 2000 } })) // the plan's cut lands first: clip 1 now starts at 2 s
+  run(st, arrangeOps(st, { order: [{ s: 10000, e: 19000 }, { s: 0, e: 9000 }] }, null))
+  assert.deepEqual(st.v1.map(x => x.s), [10000, 2000, 20000])
+})

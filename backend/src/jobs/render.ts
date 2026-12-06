@@ -12,13 +12,15 @@ import { buildIndex } from '../../../shared/analysis'
 import { BROLL_LIBRARY } from '../../../shared/sample'
 import { stockFile } from '../media/stock'
 import { captionCues, lookInfo, resolveLook, seamTransitions, transitionInfo, type CapFont, type CaptionLook, type TextOverlay } from '../../../shared/fx'
-import { keptIn, replay, seqDur, srcToTl, type OpRecord } from '../../../shared/timeline'
+import { capEdits, keptIn, replay, seqDur, srcToTl, type OpRecord } from '../../../shared/timeline'
 import type { Range } from '../../../shared/types'
 import type { MediaIndex, RawIndex } from '../../../shared/types'
 import { focusFor } from '../../../shared/reframe'
 import { rowToOp } from '../ops'
 import { translateLines } from '../ai/translate'
-import { speak } from '../ai/tts'
+import { QuotaError, speak } from '../ai/tts'
+import { angleFile } from './angle'
+import { camAt, camBreaks } from '../../../shared/multicam'
 
 export interface RenderRow { id: string; project_id: string; user_id: string; target: string; title: string; kind: string; version: number; status: string; progress: number; segments_total: number; segments_done: number; file_path: string | null; size: number | null; duration: number | null; note: string | null; error: string | null; created_at: number; options?: string | null }
 export interface RenderOptions { resolution: '720' | '1080' | '2160' | 'source'; cleanAudio: boolean; /** a dubbed version: translated, spoken by a synthetic voice */ dub?: { lang: string; voice: string } }
@@ -150,8 +152,15 @@ register('render', async ({ payload, progress, signal }) => {
   const ranges = r.target === 'main' ? state.v1 : state.shorts.find(s => s.id === r.target)?.ranges
   if (!ranges?.length) throw new Error('Nothing to render: the sequence is empty.')
   // split long ranges so the work spreads across workers
+  // multi-cam: a segment also ends wherever the camera on screen changes, so each segment has one picture source
+  const breaks = camBreaks(state.cams)
   const segs: (Range & { k: number; first: boolean })[] = []
-  ranges.forEach((iv, k) => { for (let a = iv.s; a < iv.e; a += 15000) segs.push({ s: a, e: Math.min(iv.e, a + 15000), k, first: a === iv.s }) })
+  ranges.forEach((iv, k) => {
+    const stops = [...breaks.filter(b => b > iv.s + 100 && b < iv.e - 100), iv.e]; let a = iv.s
+    for (const stop of stops) { if (stop - a < 100) continue; while (a < stop) { const e = stop - a < 15100 ? stop : a + 15000; segs.push({ s: a, e, k, first: a === iv.s }); a = e } }
+  })
+  const angleSrc = (ms: number) => { const a = camAt(state.cams, ms); const f = a ? angleFile(p.id, a.id, 'original') : null; return a && f ? { file: f, ss: (ms - a.offset) / 1000, name: a.name } : null }
+  const camsUsed = segs.some(sg => angleSrc(sg.s + 1))
   const dir = ensure(path.join(dirs.renders(p.id), r.id))
   await update(r.id, { status: 'rendering', segments_total: segs.length, segments_done: 0, progress: 0, error: null })
 
@@ -169,7 +178,8 @@ register('render', async ({ payload, progress, signal }) => {
   const cxOf = ranges.map(iv => vertical ? focusFor(raw?.focus, iv.s, iv.e) : 0.5)
   const reframed = cxOf.filter(c => c !== 0.5).length
   const vchainFor = (k: number) => vertical ? `crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':'max(0,min(iw-ow,iw*${(cxOf[k] ?? 0.5).toFixed(3)}-ow/2))':'(ih-oh)/2',scale=${vw}:${vh},setsar=1` : vchain
-  const vchain = vertical ? '' : H ? `scale=-2:'min(${H},ih)',setsar=1` : 'scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1'
+  const vchainBase = vertical ? '' : H ? `scale=-2:'min(${H},ih)',setsar=1` : 'scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1'
+  let vchain = vchainBase
   // audio-only uploads (podcasts) get a waveform picture so the export is still a video
   const waveSize = vertical ? `${vw}x${vh}` : `${H ? Math.round(H * 16 / 9 / 2) * 2 : 1920}x${H || 1080}`
   const mix = state.audio ?? { studio: false, music: null, musicVol: 0.5 }
@@ -189,14 +199,14 @@ register('render', async ({ payload, progress, signal }) => {
     progress(0.01, 'translating for the dub')
     dubSents = ix.sentences.flatMap(se => {
       const kept = se.w.filter(w => keptIn(ranges, (w.s + w.e) / 2) && !w.filler && w.text !== '(speech)'); if (!kept.length) return []
-      return [{ i: se.i, a: srcToTl(ranges, kept[0].s), b: srcToTl(ranges, kept[kept.length - 1].e - 1), text: state.cap.edits[se.i] ?? kept.map(w => w.text).join(' ') }]
+      return [{ i: se.i, a: srcToTl(ranges, kept[0].s), b: srcToTl(ranges, kept[kept.length - 1].e - 1), text: capEdits(state, ix.sentences)[se.i] ?? kept.map(w => w.text).join(' ') }]
     }).sort((x, y) => x.a - y.a)
     if (!dubSents.length) throw new Error('There are no spoken lines left to dub.')
     if (dubSents.length > 400) throw new Error('This edit has over 400 lines. Dub a shorter edit or a Short.')
     const tr = state.cap.tr
     dubLines = tr && tr.lang.toLowerCase() === dub.lang.toLowerCase() ? tr.lines : (await translateLines(dub.lang, dubSents.map(x => ({ i: x.i, text: x.text })), 'dub')).lines
   }
-  const ass = capLook || texts.length ? buildAss(ix, ranges, capLook, vertical, state.cap.edits, texts, dub ? dubLines : state.cap.tr?.lines) : null
+  const ass = capLook || texts.length ? buildAss(ix, ranges, capLook, vertical, ix ? capEdits(state, ix.sentences) : state.cap.edits, texts, dub ? dubLines : state.cap.tr?.lines) : null
   // colour look and transitions
   const grade = lookInfo(state.fx?.look)
   const lookChain = grade ? ',' + grade.ff + ('bars' in grade && grade.bars && !vertical ? ',drawbox=x=0:y=0:w=iw:h=ih*0.1:color=black:t=fill,drawbox=x=0:y=ih*0.9:w=iw:h=ih*0.1:color=black:t=fill' : '') : ''
@@ -210,19 +220,21 @@ register('render', async ({ payload, progress, signal }) => {
   let brollUsed = 0
   // the size of the main picture after scaling, so B-roll can be cropped to cover it exactly
   let outW = 1920, outH = 1080
-  if (brollWins.length) {
+  if (brollWins.length || (camsUsed && !vertical)) {
     const sw = asset.width || (await probe(src)).width, sh = asset.height || (await probe(src)).height
     outH = H ? Math.min(H, sh) : sh; outH -= outH % 2; outW = Math.round(sw * outH / sh / 2) * 2
   }
+  // cameras can differ in size: every segment is scaled and cropped to the main recording's output size
+  if (camsUsed && !vertical) vchain = `scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},setsar=1`
   let burn = !!ass; let note: string | null = null
-  const dubbed = dub && dubLines ? await buildDub(dubSents, dubLines, dub.voice, seqDur(ranges), dir, path.join(dirs.project(p.id), 'tts'), signal, f => progress(0.02 + f * 0.25, 'speaking the dub')) : null
+  const dubbed = dub && dubLines ? await buildDub(dubSents, dubLines, dub.voice, seqDur(ranges), dir, path.join(dirs.project(p.id), 'tts'), signal, (f, wait) => progress(0.02 + f * 0.25, wait ? `waiting for speech quota (${Math.ceil(wait / 1000)} s)` : 'speaking the dub')) : null
   const fontsdir = ass ? fontsFor(dir) : null
   // a clip played faster or slower: its segments last (source length / speed) on the output
   const spOf = (k: number) => ranges[k].speed ?? 1
   const offsets: number[] = []; { let acc = 0; for (const sg of segs) { offsets.push(acc); acc += (sg.e - sg.s) / spOf(sg.k) } }
   // Resume: if this render was interrupted (a worker died or restarted), segments already finished with the
   // same plan are kept, so the retry only renders what is left. Each finished segment leaves a .ok marker.
-  const plan = JSON.stringify({ segs, opts, v: r.version })
+  const plan = JSON.stringify({ segs, opts, v: r.version, cams: state.cams ?? null })
   const planFile = path.join(dir, 'plan.json')
   if (!fs.existsSync(planFile) || fs.readFileSync(planFile, 'utf8') !== plan) { for (const f of fs.readdirSync(dir)) if (/^seg\d+\.(mp4|ok)$/.test(f)) fs.rmSync(path.join(dir, f), { force: true }); fs.writeFileSync(planFile, plan) }
   const reused = segs.filter((_, i) => fs.existsSync(path.join(dir, `seg${pad(i)}.ok`))).length
@@ -249,11 +261,17 @@ register('render', async ({ payload, progress, signal }) => {
         const prepFor = (k: number) => `${vchainFor(k)}${lookChain},fps=30,format=yuv420p,settb=1/30`
         const prep = prepFor(sg.k)
         const inputs = ['-ss', (sg.s / 1000).toFixed(3), '-t', d.toFixed(3), '-i', src]
-        const g: string[] = [`[0:v]${prep},setpts=${sp !== 1 ? `(PTS-STARTPTS)/${sp}` : 'PTS-STARTPTS'}[m0]`]
-        let cur = 'm0', n = 1
+        // the picture comes from the camera on screen; the sound always from the main recording (input 0)
+        let n = 1, vin = 0
+        const cam = angleSrc(sg.s + 1)
+        if (cam) { inputs.push('-ss', Math.max(0, cam.ss).toFixed(3), '-t', d.toFixed(3), '-i', cam.file); vin = n++ }
+        const g: string[] = [`[${vin}:v]${prep},setpts=${sp !== 1 ? `(PTS-STARTPTS)/${sp}` : 'PTS-STARTPTS'}[m0]`]
+        let cur = 'm0'
         if (seam) {
           const D = Math.min(seam.ms, (sg.e - sg.s) - 100) / 1000, prevEnd = ranges[sg.k - 1].e / 1000
-          inputs.push('-ss', Math.max(0, prevEnd - 0.2).toFixed(3), '-t', '0.2', '-i', src)
+          const prevCam = angleSrc(ranges[sg.k - 1].e - 1)
+          if (prevCam) inputs.push('-ss', Math.max(0, prevCam.ss - 0.2).toFixed(3), '-t', '0.2', '-i', prevCam.file)
+          else inputs.push('-ss', Math.max(0, prevEnd - 0.2).toFixed(3), '-t', '0.2', '-i', src)
           g.push(`[${n}:v]${prepFor(sg.k - 1)},reverse,trim=end_frame=1,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${(D + 0.1).toFixed(3)}[pa]`, `[pa][${cur}]xfade=transition=${transitionInfo(seam.kind)!.xfade}:duration=${D.toFixed(3)}:offset=0[mx]`)
           cur = 'mx'; n++
         }
@@ -340,6 +358,7 @@ register('render', async ({ payload, progress, signal }) => {
   if (sped) note = [note, `${sped} clip${sped > 1 ? 's' : ''} at a changed speed.`].filter(Boolean).join(' ')
   if (transOn && seams.size) note = [note, `${seams.size} transition${seams.size > 1 ? 's' : ''} rendered.`].filter(Boolean).join(' ')
   if (brollUsed) note = [note, 'B-roll laid over the edit.'].filter(Boolean).join(' ')
+  if (camsUsed) { const n = new Set(segs.map(sg => angleSrc(sg.s + 1)?.name ?? 'main')).size; note = [note, `Multi-cam: ${n} camera${n > 1 ? 's' : ''} used.`].filter(Boolean).join(' ') }
   if (grade) note = [note, `${grade.label} colour look applied.`].filter(Boolean).join(' ')
   if (reframed) note = [note, `Reframed ${reframed} clip${reframed > 1 ? 's' : ''} to follow the action.`].filter(Boolean).join(' ')
   await update(r.id, { status: 'ready', progress: 1, file_path: final, size: fs.statSync(final).size, duration: info.duration, note })
@@ -372,9 +391,14 @@ export async function sweepStorage() {
 
 /** The dub track: each translated line spoken, sped up a little if it runs long (at most 1.5x), and placed in
  *  its slot (from where the line starts to where the next one starts), all joined into one WAV. */
-async function buildDub(sents: { i: number; a: number; text: string }[], lines: Record<number, string>, voice: string, total: number, dir: string, cache: string, signal: AbortSignal, onP: (f: number) => void) {
+async function buildDub(sents: { i: number; a: number; text: string }[], lines: Record<number, string>, voice: string, total: number, dir: string, cache: string, signal: AbortSignal, onP: (f: number, waitMs?: number) => void) {
   const spoken: (string | null)[] = new Array(sents.length).fill(null); let got = 0
-  await pool(sents, 2, signal, async (se, k) => { const t = lines[se.i]; if (t) spoken[k] = await speak(t, voice, cache, signal); onP(++got / sents.length) })
+  try {
+    await pool(sents, 2, signal, async (se, k) => { const t = lines[se.i]; if (t) spoken[k] = await speak(t, voice, cache, signal, ms => onP(got / sents.length, ms)); onP(++got / sents.length) })
+  } catch (e) {
+    if (e instanceof QuotaError) throw new Error(`${got} of ${sents.length} lines spoken. ${e.message}`)
+    throw e
+  }
   const parts: string[] = []; let tightened = 0
   const silence = async (ms: number, name: string) => { const f = path.join(dir, name); await run('ffmpeg', ['-y', '-f', 'lavfi', '-t', (ms / 1000).toFixed(3), '-i', 'anullsrc=r=48000:cl=stereo', '-c:a', 'pcm_s16le', f], { signal }); return f }
   if (sents[0].a > 20) parts.push(await silence(sents[0].a, 'dub-lead.wav'))

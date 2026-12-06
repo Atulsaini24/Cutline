@@ -1,5 +1,6 @@
 // Thin, typed wrappers around the bundled ffmpeg/ffprobe binaries.
 import { spawn } from 'node:child_process'
+import { ffThreads } from './cpu'
 import ffmpegPath from 'ffmpeg-static'
 import ffprobe from 'ffprobe-static'
 
@@ -11,6 +12,8 @@ export class Cancelled extends Error { constructor() { super('Cancelled.') } }
 export function run(bin: 'ffmpeg' | 'ffprobe', args: string[], opts: { cwd?: string; onStderr?: (s: string) => void; onStdout?: (b: Buffer) => void; durationMs?: number; onProgress?: (p: number) => void; signal?: AbortSignal } = {}) {
   return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
     if (opts.signal?.aborted) { reject(new Cancelled()); return }
+    // share the CPU fairly between the encodes running on this machine (see media/cpu.ts)
+    if (bin === 'ffmpeg' && !args.includes('-threads') && args.length > 1) { const n = String(ffThreads()); args = ['-filter_threads', n, '-filter_complex_threads', n, ...args.slice(0, -1), '-threads', n, args[args.length - 1]] }
     const p = spawn(bin === 'ffmpeg' ? FFMPEG : FFPROBE, args, { stdio: ['ignore', 'pipe', 'pipe'], cwd: opts.cwd })
     const onAbort = () => { p.kill('SIGKILL') }
     opts.signal?.addEventListener('abort', onAbort, { once: true })
@@ -85,4 +88,18 @@ export async function motionTrack(src: string, signal?: AbortSignal): Promise<nu
   const buf = Buffer.concat(chunks); const frames: Uint8Array[] = []
   for (let i = 0; i + w * h <= buf.length; i += w * h) frames.push(new Uint8Array(buf.buffer, buf.byteOffset + i, w * h))
   return motionFocus(frames, w, h)
+}
+
+/** The loudness envelope of a file's sound, 100 values a second (log RMS of each 10 ms), for lining cameras up. */
+export async function envelope(src: string, signal?: AbortSignal): Promise<Float32Array> {
+  const vals: number[] = []; let carry = Buffer.alloc(0)
+  const WIN = 80 * 2 // 80 samples at 8 kHz = 10 ms, 2 bytes each
+  await run('ffmpeg', ['-v', 'error', '-i', src, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'], {
+    signal, onStdout: b => {
+      let buf = carry.length ? Buffer.concat([carry, b]) : b; let o = 0
+      for (; o + WIN <= buf.length; o += WIN) { let s = 0; for (let i = 0; i < WIN; i += 2) { const v = buf.readInt16LE(o + i) / 32768; s += v * v } vals.push(Math.log10(Math.sqrt(s / 80) + 1e-4)) }
+      carry = Buffer.from(buf.subarray(o))
+    },
+  })
+  return Float32Array.from(vals)
 }

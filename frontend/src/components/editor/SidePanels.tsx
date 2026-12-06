@@ -10,6 +10,7 @@ import { BROLL, SENTS, SRC_DUR, STATS } from '../../lib/sample'
 import { keptIn, srcToTl, tlToSrc, type CaptionStyle, type OpRecord } from '../../lib/timeline'
 import { OnScreen } from './OnScreen'
 import { StyleMatch } from './StyleMatch'
+import { MultiCam } from './MultiCam'
 import { BROLL_CLIP, DEMO_MAIN, poster, rememberStock, type StockMeta } from './Preview'
 import { isSample } from '../../lib/sample'
 import { fmtShort, secs } from '../../lib/format'
@@ -177,6 +178,7 @@ export function MediaPanel() {
         </div>
       </section>
       <OnScreen />
+      <MultiCam />
       <StyleMatch />
       <section>
         <h3 className="text-[13px] font-semibold mb-2">What indexing found</h3>

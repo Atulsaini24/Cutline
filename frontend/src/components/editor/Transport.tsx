@@ -68,10 +68,11 @@ function AudioMenu() {
   )
 }
 
+const arLabel = (ar: number) => [[16 / 9, '16:9'], [9 / 16, '9:16'], [1, '1:1'], [4 / 5, '4:5'], [4 / 3, '4:3'], [21 / 9, '21:9']].find(([x]) => Math.abs((x as number) - ar) < 0.03)?.[1] as string ?? (ar > 1 ? 'Landscape' : 'Portrait')
 export function SequenceBar() {
-  const { tl, seq, setSeq } = useEditor()
+  const { tl, seq, setSeq } = useEditor(); const ar = useEditor(s => (s.media.proxy && s.media.ar) || 16 / 9)
   const pick = (id: string) => { setSeq(id); usePlayback.getState().setT(0) }
-  const items = [{ id: 'main', label: 'Main edit', sub: '16:9' }, ...tl.shorts.map((s, i) => ({ id: s.id, label: `Short ${i + 1}`, sub: fmtShort(s.dur), title: s.title }))]
+  const items = [{ id: 'main', label: 'Main edit', sub: arLabel(ar) }, ...tl.shorts.map((s, i) => ({ id: s.id, label: `Short ${i + 1}`, sub: fmtShort(s.dur), title: s.title }))]
   return (
     <div className="flex items-center gap-1 min-w-0 overflow-x-auto [scrollbar-width:none]" role="tablist" aria-label="Sequence">
       {items.map(it => (

@@ -13,6 +13,8 @@ import {
 import { BROLL_LIBRARY, MUSIC_LIBRARY } from '../../../shared/sample'
 import { CAPTION_STYLES, LOOK_IDS, TRANSITION_IDS, lookError, lookInfo, resolveLook, transitionInfo, type CaptionLook, type LookId, type TransitionKind } from '../../../shared/fx'
 import { quickPlan } from '../../../shared/quick'
+import { clipsForModel } from '../../../shared/arrange'
+import { MAIN, autoCams, sortCuts } from '../../../shared/multicam'
 import { applyOp, validateOp, type OpRecord, type TimelineState, type Short } from '../../../shared/timeline'
 import type { MediaIndex, Range } from '../../../shared/types'
 
@@ -70,7 +72,9 @@ Reply with ONE JSON object and nothing else, in this shape (leave out or empty a
   "transitions": null,
   "look": null,
   "texts": [ { "kind": "title", "sentence": 0, "text": "Sleep, explained", "sub": "Episode 12", "seconds": 3 } ],
-  "publish": null
+  "publish": null,
+  "arrange": null,
+  "cameras": null
 }
 Field meanings:
 - answer: when the creator asks a question (what is this about, how long, who says, what should I cut, give me feedback), answer it here in a few helpful sentences, quoting the transcript, and propose no edits unless they also asked for one.
@@ -90,6 +94,8 @@ Field meanings:
 - audio: {"studio": true or false, "music": "lofi" | "ambient" | null, "musicVol": 0 to 1} to clean up the sound (Studio sound removes hiss and rumble, adds presence, evens levels) or to add, change or remove background music from the music library in the message. Music always dips under speech by itself. Leave out keys you don't change; null for no change.
 - chapters: chapter markers to add to the timeline, each starting on the sentence that opens the section. The first chapter starts at S0.
 - publish: when asked for titles, a description, chapters for YouTube, hashtags or "get it ready to post": {"titles": [three title ideas], "description": "a 2 to 4 sentence description in the creator's voice", "chapters": [{"sentence": 0, "title": "Intro"}], "hashtags": ["#tag"]}.
+- arrange: to reorder clips or change speed, using the numbered clip list when one is given: {"order": [3, 1, 2] (clip numbers, in the new play order; clips you leave out keep their order after these), "speed": [{"clip": 2, "speed": 1.5}, {"from": 10, "to": 12, "speed": 2}] (a clip, or a run of sentences; speed 0.5 to 2: above 1 is faster, for setup, walking, waiting; below 1 is slow motion)}. Use it for "move the intro to the end", "start with the part about X", "speed up the boring setup", "slow motion on the jump".
+- cameras: only when camera angles are listed. "auto" switches cameras by who is speaking; or a list [{"sentence": 5, "camera": "<angle name or main>"}] to show that camera from that sentence on. Use it for "switch cameras", "show the wide shot when Maya talks", "use angle B for the intro".
 Rules:
 - Use cutSentences for whole sentences and cutPhrases for part of one sentence. Copy phrase text exactly; never paraphrase.
 - Do only what the instruction asks. Leave captions, broll, chapters, audio, transitions, look, texts and publish out unless the creator asks for them (or for something like "make it ready to post"). Use the switches instead of listing fillers or pauses one by one.
@@ -101,7 +107,7 @@ Rules:
 - If something can't be done with these tools (for example changing what someone said in the audio, generating new footage, removing a background or moving the camera), say so kindly in the summary and suggest the closest thing you can do.`
 }
 
-interface Proposal { transitions?: any; look?: any; texts?: any[]; audio?: any; summary?: string; answer?: string | null; moments?: any[]; removeFillers?: boolean; removeRetakes?: boolean; shortenPausesOver?: number | null; cutSentences?: any[]; cutPhrases?: any[]; cutRanges?: any[]; shorts?: any[]; captions?: any; broll?: any[]; chapters?: any[]; publish?: any }
+interface Proposal { arrange?: any; cameras?: any; transitions?: any; look?: any; texts?: any[]; audio?: any; summary?: string; answer?: string | null; moments?: any[]; removeFillers?: boolean; removeRetakes?: boolean; shortenPausesOver?: number | null; cutSentences?: any[]; cutPhrases?: any[]; cutRanges?: any[]; shorts?: any[]; captions?: any; broll?: any[]; chapters?: any[]; publish?: any }
 const arr = (x: unknown) => (Array.isArray(x) ? x : [])
 
 function sentenceSpan(ix: MediaIndex, a: number, b: number): Range {
@@ -246,6 +252,39 @@ export function toPlan(ix: MediaIndex, st: TimelineState, log: OpRecord[], input
     const v = Number(a.musicVol); if (a.musicVol != null && Number.isFinite(v)) { const c = Math.max(0, Math.min(1, v > 1 ? v / 100 : v)); if (Math.abs(c - cur.musicVol) > 0.02) out.musicVol = Math.round(c * 100) / 100 }
     if (Object.keys(out).length) extras.audio = out
   }
+  // reorder and speed: clip numbers refer to the play order the model was shown
+  const ar = input.arrange
+  if (ar && typeof ar === 'object') {
+    const clipAt = (n: unknown) => { const k = Number(n); return Number.isInteger(k) && k >= 1 && k <= st.v1.length ? st.v1[k - 1] : null }
+    const order = arr(ar.order).map(clipAt)
+    const req: NonNullable<PlanExtras['arrange']> = {}
+    if (order.length && order.every(Boolean)) { const o = order.map(iv => ({ s: iv!.s, e: iv!.e })); if (o.some((x, i) => x.s !== st.v1[i].s)) req.order = o }
+    else if (order.length) errors.push(`arrange.order: clip numbers must be between 1 and ${st.v1.length}`)
+    const speeds = arr(ar.speed).flatMap((x: any) => {
+      const sp = Number(x?.speed); if (!(sp >= 0.5 && sp <= 2)) { errors.push(`arrange.speed: ${x?.speed} is outside 0.5 to 2`); return [] }
+      if (x?.clip != null) { const iv = clipAt(x.clip); if (!iv) { errors.push(`arrange.speed: there is no clip ${x.clip}`); return [] } return [{ s: iv.s, e: iv.e, speed: sp }] }
+      const a = Number(x?.from), b = Number(x?.to ?? x?.from)
+      if (!inShown(a) || !inShown(b) || b < a) { errors.push(`arrange.speed S${x?.from}–S${x?.to}: sentence numbers out of range`); return [] }
+      return [{ ...sentenceSpan(ix, a, b), speed: sp }]
+    }).slice(0, 20)
+    if (speeds.length) req.speeds = speeds
+    if (req.order || req.speeds) extras.arrange = { ...req, why: [req.order && 'New clip order', req.speeds && `${req.speeds.length} speed change${req.speeds.length > 1 ? 's' : ''}`].filter(Boolean).join(', ') }
+  }
+  // camera switches (multi-cam)
+  const cm = input.cameras
+  if (cm && st.cams?.angles.length) {
+    if (cm === 'auto' || cm?.auto === true) { const cuts = autoCams(ix, st.cams); if (cuts.length) extras.cams = { cuts, why: `${cuts.length} camera switches by speaker` } }
+    else if (Array.isArray(cm)) {
+      const cuts = cm.flatMap((c: any) => {
+        const si = Number(c?.sentence); if (!inShown(si)) { errors.push(`cameras S${c?.sentence}: sentence number out of range`); return [] }
+        const name = String(c?.camera ?? '').toLowerCase().trim()
+        const cam = name === 'main' || name === 'main camera' ? MAIN : st.cams!.angles.find(a => a.name.toLowerCase() === name || a.id === c?.camera)?.id
+        if (!cam) { errors.push(`cameras: "${c?.camera}" is not one of main, ${st.cams!.angles.map(a => a.name).join(', ')}`); return [] }
+        return [{ at: Math.max(0, ix.sentences[si].s - 120), cam }]
+      })
+      if (cuts.length) extras.cams = { cuts: sortCuts([...st.cams.cuts, ...cuts]), why: `${cuts.length} camera switch${cuts.length > 1 ? 'es' : ''}` }
+    }
+  }
   if (Object.keys(extras).length) plan.extras = extras
   const pub = input.publish
   if (pub && typeof pub === 'object') {
@@ -300,7 +339,10 @@ export async function planEdit(ix: MediaIndex, st: TimelineState, log: OpRecord[
   const frames = ix.frames ?? []; const every = Math.max(1, Math.ceil(frames.length / 240))
   const seen = frames.length ? `What's on screen (one frame every ${Math.round(fStep * every / 1000)} s):\n${frames.filter((_, i) => i % every === 0).map(f => `[${fmt(f.t)}] ${f.text}`).join('\n')}\n\n` : ''
   const past = history.slice(-8).map(t => `${t.role === 'user' ? 'Creator' : 'You'}: ${t.text.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')
-  const user = `Recording: ${fmt(ix.duration)} long, ${ix.sentences.length} sentences, ${fmt(seqLen(st))} after the current edit.\n${cap}\n\nB-roll library:\n${library}\n\n${seen}${tr.text}\n\n${past ? `Earlier in this conversation:\n${past}\n\n` : ''}Instruction from the creator: “${instruction}”\n\nReply with the JSON object only.`
+  const firstWords = (r: { s: number; e: number }) => ix.words.filter(w => w.s >= r.s && w.s < r.e && w.text !== '(speech)').slice(0, 8).map(w => w.text).join(' ') || '(no speech)'
+  const clips = clipsForModel(st, firstWords)
+  const camList = st.cams?.angles.length ? `Camera angles: main (the original recording), ${st.cams.angles.map(a => `"${a.name}" (covers ${fmt(a.offset)}–${fmt(a.offset + a.dur)})`).join(', ')}. ${st.cams.cuts.length ? `${st.cams.cuts.length} switches so far.` : 'No switches yet.'}\n\n` : ''
+  const user = `Recording: ${fmt(ix.duration)} long, ${ix.sentences.length} sentences, ${fmt(seqLen(st))} after the current edit.\n${cap}\n\nB-roll library:\n${library}\n\n${clips ? clips + '\n\n' : ''}${camList}${seen}${tr.text}\n\n${past ? `Earlier in this conversation:\n${past}\n\n` : ''}Instruction from the creator: “${instruction}”\n\nReply with the JSON object only.`
   const messages = [{ role: 'system' as const, content: systemPrompt(prefs) }, { role: 'user' as const, content: user }]
   const usage = { input: 0, output: 0 }; let llmMs = 0
   let used = { id: config.llm.id as string, label: config.llm.label, model: config.llm.model }

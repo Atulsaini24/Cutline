@@ -8,6 +8,8 @@ export type Task = 'open' | 'clean' | 'shorts' | 'pauses' | 'fillers' | 'retakes
 export interface PlanItem { group: string; s: number; e: number; reason: string; on?: boolean }
 export interface PlanGroup { name: string; items: PlanItem[]; ms: number }
 /** Edits beyond cuts that a plan can carry. Every time is a source-time in ms. */
+import type { ArrangeReq } from './arrange'
+import type { CamCut } from './multicam'
 export interface PlanExtras {
   captions?: { on?: boolean; style?: CaptionStyle }
   broll?: { asset: string; at: number; dur: number; reason: string }[]
@@ -21,6 +23,10 @@ export interface PlanExtras {
   captionLook?: Partial<CaptionLook>
   /** titles, lower thirds and callouts; at is source ms */
   texts?: { kind: TextKind; text: string; sub?: string; at: number; dur: number; color?: string }[]
+  /** a new clip order and speed changes, in source time (see shared/arrange.ts) */
+  arrange?: ArrangeReq & { why?: string }
+  /** multi-cam: which camera is on screen when */
+  cams?: { cuts: CamCut[]; why: string }
 }
 /** Everything needed to publish: title ideas, a description, chapters and hashtags. */
 export interface PublishKit { titles: string[]; description: string; chapters: { at: number; label: string }[]; hashtags: string[] }
@@ -34,7 +40,7 @@ export interface Plan {
   publish?: PublishKit
 }
 /** True when applying the plan would change the timeline. */
-export const planHasEdits = (p: Plan) => !!(p.total || p.shorts.length || p.extras?.captions || p.extras?.broll?.length || p.extras?.chapters?.length || p.extras?.audio || p.extras?.transitions || p.extras?.look || p.extras?.captionLook || p.extras?.texts?.length)
+export const planHasEdits = (p: Plan) => !!(p.total || p.shorts.length || p.extras?.captions || p.extras?.broll?.length || p.extras?.chapters?.length || p.extras?.audio || p.extras?.transitions || p.extras?.look || p.extras?.captionLook || p.extras?.texts?.length || p.extras?.arrange || p.extras?.cams)
 /** Creator preferences from Settings. */
 export interface Prefs { aggressiveness?: number; keepJokes?: boolean }
 /** What a plain-English instruction asks for, as far as rules can tell. */

@@ -14,7 +14,7 @@ import { LANGUAGES } from '../../../../shared/fx'
 interface Job { id: string; name: string; desc: string; on: boolean; segs: number[]; renderId?: string; status?: string; note?: string | null; error?: string | null }
 export function ExportBody({ onClose }: { onClose: () => void }) {
   const { tl, cursor, projectId, syncing } = useEditor()
-  const [jobs, setJobs] = useState<Job[]>(() => [{ id: 'main', name: 'Main edit', desc: `Landscape, ${fmtShort(seqDur(tl.v1))}`, on: true, segs: Array(12).fill(0) },
+  const [jobs, setJobs] = useState<Job[]>(() => [{ id: 'main', name: 'Main edit', desc: `${(() => { const ar = useEditor.getState().media.ar ?? 16 / 9; return ar > 1.05 ? 'Landscape' : ar < 0.95 ? 'Vertical' : 'Square' })()}, ${fmtShort(seqDur(tl.v1))}`, on: true, segs: Array(12).fill(0) },
     ...tl.shorts.map((s, i) => ({ id: s.id, name: `Short ${i + 1}: ${s.title}`, desc: `Vertical 9:16 with captions, ${fmtShort(s.dur)}`, on: true, segs: Array(12).fill(0) }))])
   const [phase, setPhase] = useState<'pick' | 'run' | 'done'>('pick')
   const prefs = useSession(s => s.user?.settings) ?? {}

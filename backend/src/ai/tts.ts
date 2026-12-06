@@ -14,16 +14,31 @@ export const VOICES = [
 export const ttsOn = () => !!process.env.GEMINI_API_KEY?.trim()
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
+/* Pacing: the free speech tier allows only a few requests a minute, so requests from this process are spaced
+   out (TTS_RPM a minute, default 8) instead of firing together and being refused. When the service still says
+   wait, every request in this process waits together, and the caller hears about it so it can say so. */
+const RPM = Math.max(1, Number(process.env.TTS_RPM) || 8)
+let nextAt = 0
+export class QuotaError extends Error { constructor(msg: string, public daily: boolean) { super(msg) } }
+async function slot(signal: AbortSignal | undefined, onWait?: (ms: number) => void) {
+  const t = Date.now(); const at = Math.max(t, nextAt); nextAt = at + 60000 / RPM
+  if (at - t > 1500) onWait?.(at - t)
+  while (Date.now() < at) { if (signal?.aborted) throw new Error('Cancelled.'); await sleep(Math.min(1000, at - Date.now())) }
+}
+/** the service asked us to hold off: push every later request back too */
+const holdAll = (ms: number) => { nextAt = Math.max(nextAt, Date.now() + ms) }
+
 /** Speak one line; returns a 48 kHz stereo WAV file. */
-export async function speak(text: string, voice: string, cacheDir: string, signal?: AbortSignal): Promise<string> {
+export async function speak(text: string, voice: string, cacheDir: string, signal?: AbortSignal, onWait?: (ms: number) => void): Promise<string> {
   const key = process.env.GEMINI_API_KEY?.trim(); if (!key) throw new Error('Dubbing needs a GEMINI_API_KEY (free) in backend/.env.')
   fs.mkdirSync(cacheDir, { recursive: true })
   const out = path.join(cacheDir, crypto.createHash('sha1').update(`${voice}\n${text}`).digest('hex').slice(0, 20) + '.wav')
   if (fs.existsSync(out)) return out
-  let lastErr = ''
+  let lastErr = ''; let limited = 0
   for (const model of MODELS) {
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       if (signal?.aborted) throw new Error('Cancelled.')
+      await slot(signal, onWait)
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: 'POST', signal, headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
         body: JSON.stringify({ contents: [{ parts: [{ text }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } } }),
@@ -32,7 +47,15 @@ export async function speak(text: string, voice: string, cacheDir: string, signa
         // rate limited: wait as long as the service asks (or back off), then try again
         const j = await res.json().catch(() => null) as any
         const hint = String(j?.error?.details?.find?.((d: any) => d.retryDelay)?.retryDelay ?? '').replace('s', '')
-        lastErr = `${model}: ${res.status}`; await sleep(Math.min(30000, (Number(hint) || 2 ** attempt * 2) * 1000)); continue
+        lastErr = `${model}: ${res.status}`
+        if (res.status === 429) {
+          limited++
+          // a used-up daily allowance won't come back by waiting: say so instead of retrying for minutes
+          if (/per ?day|PerDay|daily/i.test(JSON.stringify(j?.error ?? ''))) { lastErr = 'daily'; break }
+        }
+        const wait = Math.min(65000, (Number(hint) || 2 ** attempt * 3) * 1000)
+        if (res.status === 429) holdAll(wait); else await sleep(wait)
+        continue
       }
       if (res.status === 404 || res.status === 400) { lastErr = `${model}: ${res.status}`; break } // model not available: next one
       if (!res.ok) throw new Error(`Speech failed (${res.status}).`)
@@ -48,5 +71,7 @@ export async function speak(text: string, voice: string, cacheDir: string, signa
       return out
     }
   }
+  if (lastErr === 'daily') throw new QuotaError('The free speech allowance for today is used up. The lines spoken so far are saved: render the dub again tomorrow (or with a paid key) and it carries on from there.', true)
+  if (limited) throw new QuotaError('The speech service kept asking us to slow down. The lines spoken so far are saved: render the dub again in a few minutes and it carries on from there. Setting TTS_RPM lower in backend/.env spaces requests out more.', false)
   throw new Error(`Speech synthesis failed (${lastErr || 'no model available'}).`)
 }

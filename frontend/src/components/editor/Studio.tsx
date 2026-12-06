@@ -5,8 +5,8 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Play, Plus, RotateCcw, Trash2, Type } from 'lucide-react'
 import clsx from 'clsx'
 import { useEditor, usePlayback } from '../../store/editor'
-import { SENTS, isSample, snippet } from '../../lib/sample'
-import { keptIn, srcToTl, tlToSrc, type NewOp } from '../../lib/timeline'
+import { INDEX, SENTS, isSample, sentMid, snippet } from '../../lib/sample'
+import { capEdits, keptIn, srcToTl, tlToSrc, type NewOp } from '../../lib/timeline'
 import { fmtShort, secs } from '../../lib/format'
 import { DEMO_MAIN, poster } from './Preview'
 import { Pill } from '../ui'
@@ -90,10 +90,11 @@ export function CaptionsPanel() {
   const setStyle = (style: CaptionStyle) => style !== tl.cap.style && commit([op({ type: 'captionStyle', label: `Caption look: ${captionPresets.find(p => p.id === style)!.label}`, p: { style } })])
   const set = <K extends keyof CaptionLook>(k: K, v: CaptionLook[K], what: string) => commit([op({ type: 'captionLook', label: `Captions: ${what}`, p: { [k]: v } })])
   const jump = (src: number) => { const p = usePlayback.getState(); p.setT(srcToTl(useEditor.getState().ranges(), src)); }
+  const edits = useMemo(() => capEdits(tl, INDEX.sentences), [tl.cap])
   const rows = useMemo(() => SENTS.map(s => {
     const kept = s.w.filter(w => keptIn(tl.v1, (w.s + w.e) / 2) && w.text !== '(speech)').map(w => w.text).join(' ')
-    return { s, kept, edited: tl.cap.edits[s.i] }
-  }).filter(r => r.kept || r.edited != null), [tl.v1, tl.cap.edits])
+    return { s, kept, edited: edits[s.i] }
+  }).filter(r => r.kept || r.edited != null), [tl.v1, edits])
   const shown = q ? rows.filter(r => (r.edited ?? r.kept).toLowerCase().includes(q.toLowerCase())) : rows
   return (
     <div className="pb-10">
@@ -150,9 +151,9 @@ export function CaptionsPanel() {
                 <button onClick={() => jump(s.s)} title="Jump here" className="pt-1.5 text-left text-[11.5px] text-fog-500 hover:text-accent-300 font-mono">{fmtShort(srcToTl(tl.v1, s.s))}{edited != null && <span className="block mt-1"><Pill tone="user">{edited ? 'Edited' : 'Hidden'}</Pill></span>}</button>
                 <textarea defaultValue={text} key={text} rows={1} aria-label={`Caption ${s.i + 1}`} placeholder="(hidden)"
                   onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); (e.target as HTMLTextAreaElement).blur() } }}
-                  onBlur={e => { const v = e.target.value.trim(); if (v !== text && tr) { commit([op({ type: 'captionTranslate', label: `Edited ${tr.lang} caption`, p: { tr: { ...tr, lines: { ...tr.lines, [s.i]: v } } } })]); return } if (v !== text) commit([op({ type: 'captionEdit', label: v ? `Edited caption “${v.slice(0, 28)}${v.length > 28 ? '…' : ''}”` : 'Hid a caption', p: { sent: s.i, text: v } })]) }}
+                  onBlur={e => { const v = e.target.value.trim(); if (v !== text && tr) { commit([op({ type: 'captionTranslate', label: `Edited ${tr.lang} caption`, p: { tr: { ...tr, lines: { ...tr.lines, [s.i]: v } } } })]); return } if (v !== text) commit([op({ type: 'captionEdit', label: v ? `Edited caption “${v.slice(0, 28)}${v.length > 28 ? '…' : ''}”` : 'Hid a caption', p: { sent: s.i, text: v, at: sentMid(s.i) } })]) }}
                   className="w-full resize-none rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-[13px] leading-snug hover:border-ink-600 focus:border-accent-400 focus:bg-ink-800 outline-none" style={{ fieldSizing: 'content' } as any} />
-                {edited != null && !tr ? <button onClick={() => commit([op({ type: 'captionEdit', label: 'Restored a caption', p: { sent: s.i, text: kept } })])} title="Back to what was said" aria-label="Restore the original caption" className="mt-1 w-6 h-6 grid place-items-center rounded text-fog-500 hover:text-fog-100 hover:bg-ink-750"><RotateCcw size={12} /></button> : <span className="w-6" />}
+                {edited != null && !tr ? <button onClick={() => commit([op({ type: 'captionEdit', label: 'Restored a caption', p: { sent: s.i, text: kept, at: sentMid(s.i) } })])} title="Back to what was said" aria-label="Restore the original caption" className="mt-1 w-6 h-6 grid place-items-center rounded text-fog-500 hover:text-fog-100 hover:bg-ink-750"><RotateCcw size={12} /></button> : <span className="w-6" />}
               </div>
             )
           })}

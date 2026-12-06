@@ -5,7 +5,7 @@ import clsx from 'clsx'
 import { pendingItems, useEditor, usePlayback } from '../../store/editor'
 import { amp, BROLL, INDEX, isSample, nearestBoundary, SENTS, sentAt, snippet, speaker, SRC_DUR, WORDS } from '../../lib/sample'
 import { brollPoster, DEMO_MAIN, poster, stockMeta } from './Preview'
-import { clipDur, gapBefore, keptIn, seqDur, srcToTl, tlToSrc, type NewOp } from '../../lib/timeline'
+import { capEdits, clipDur, gapBefore, keptIn, seqDur, srcToTl, tlToSrc, type NewOp } from '../../lib/timeline'
 import { req } from '../../lib/api'
 import { toast } from 'sonner'
 import { fmt, fmtShort, secs } from '../../lib/format'
@@ -14,8 +14,9 @@ import { TRANSITIONS, seamTransitions, transitionInfo } from '../../../../shared
 import { pacing } from '../../../../shared/pacing'
 import { PaceBand, PaceButton } from './Pace'
 import { retention } from '../../../../shared/retention'
-import { RetentionButton, RetentionLine } from './Retention'
+import { RetentionButton, RetentionLine, useRetCal } from './Retention'
 import { TimelinePeers } from './Collab'
+import { CamStrip } from './MultiCam'
 
 const isSeqMain = (seq: string) => seq === 'main'
 const spring = { type: 'spring', stiffness: 420, damping: 40, mass: 0.8 } as const
@@ -65,7 +66,8 @@ export default function Timeline() {
   const { setPlaying, setT, setSkim } = usePlayback.getState()
   const [keys, setKeys] = useState(false)
   const pace = useMemo(() => pacing(INDEX, ranges), [ranges])
-  const ret = useMemo(() => isSeqMain(seq) ? retention(INDEX, tl) : null, [tl, seq])
+  const retK = useRetCal(s => s.k)
+  const ret = useMemo(() => isSeqMain(seq) ? retention(INDEX, tl, retK) : null, [tl, seq, retK])
   const fxSeams = useMemo(() => seamTransitions(ranges, tl.fx), [ranges, tl.fx])
   const isShort = seq !== 'main'
   const scroller = useRef<HTMLDivElement>(null)
@@ -112,7 +114,7 @@ export default function Timeline() {
     return SENTS.map(s => {
       const kept = s.w.filter(w => keptIn(ranges, (w.s + w.e) / 2) && w.text !== '(speech)'); if (!kept.length) return null
       const a = srcToTl(ranges, kept[0].s), b = srcToTl(ranges, kept[kept.length - 1].e - 1)
-      return { i: s.i, a, b, text: !isShort && tl.cap.edits[s.i] != null ? tl.cap.edits[s.i] : kept.map(w => w.text).join(' ') }
+      return { i: s.i, a, b, text: !isShort && capEdits(tl, INDEX.sentences)[s.i] != null ? capEdits(tl, INDEX.sentences)[s.i] : kept.map(w => w.text).join(' ') }
     }).filter(Boolean) as { i: number; a: number; b: number; text: string }[]
   }, [ranges, tl.cap, isShort])
   const stepS = [1, 2, 5, 10, 15, 30, 60, 120, 300].find(s => s * pxs >= 74) || 600
@@ -298,6 +300,7 @@ export default function Timeline() {
               ))}
             </div>
             <TimelinePeers k={k} seq={seq} />
+            <CamStrip k={k} top={RULER + 30} ranges={ranges} />
             {mk && <div className="absolute z-10 pointer-events-none bg-sky-400/10 border-x-2 border-sky-400" style={{ left: mk.a * k, width: (mk.b - mk.a) * k, top: 0, bottom: 0 }}><div className="h-[6px] bg-sky-400/70" /></div>}
 
             <div className="relative border-b border-ink-700/60 bg-transparent" style={{ height: 30 }}>
