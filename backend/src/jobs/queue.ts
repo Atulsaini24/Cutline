@@ -11,6 +11,7 @@ import { db, id, isPostgres, json, now } from '../db'
 import { config } from '../config'
 import { emit } from '../realtime'
 import { Cancelled } from '../media/ffmpeg'
+import { cloudOn, pullProject, pushProject } from '../cloud'
 
 export interface JobRow {
   id: string
@@ -131,8 +132,19 @@ async function runJob(j: JobRow) {
     try {
       const h = handlers.get(j.type)
       if (!h) throw new Error(`No handler for job type ${j.type}`)
+      // with Cloudinary on, this disk may not have the project's files yet (see cloud.ts)
+      if (cloudOn && j.project_id) {
+        ctx.progress(0, 'getting the files')
+        await pullProject(j.project_id)
+      }
       const result = await h(ctx)
       if (ctl.signal.aborted) throw new Cancelled()
+      if (cloudOn && j.project_id && j.type !== 'render') {
+        ctx.progress(1, 'saving a copy')
+        await pushProject(j.project_id).catch(e =>
+          console.warn(`[cloud] copy-up after ${j.type} failed: ${(e as Error).message}`),
+        )
+      }
       await db
         .prepare(
           "UPDATE jobs SET status = 'done', progress = 1, result = ?, finished_at = ?, updated_at = ? WHERE id = ?",

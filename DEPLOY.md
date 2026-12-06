@@ -20,6 +20,46 @@ The repository has a blueprint, `render.yaml`.
    - `PUBLIC_URL` and `CORS_ORIGIN`: the address Render gives you, for example `https://cutline.onrender.com`.
 4. Deploy. When `/api/health` answers, Render marks the service live.
 
+## Option A2: Render's free plan, with Cloudinary and Neon
+
+A free Render instance has no lasting disk: its files are wiped whenever it restarts or goes to sleep. Cutline can
+still run there if the database and the files live elsewhere:
+
+- **Neon** (free Postgres) holds the accounts, projects and edits;
+- **Cloudinary** (free) holds the uploads, the project files and the exports.
+
+The server's disk is then only a working copy. Files are copied to Cloudinary as they are made. When the server
+wakes up with an empty disk, it fetches each file again the first time it is needed: opening a project fetches its
+small files, the preview copy loads on first play, and an export fetches the original before it starts.
+
+1. Make a free account at https://cloudinary.com. On the dashboard, copy the **API environment variable**. It looks
+   like `cloudinary://<api_key>:<api_secret>@<cloud_name>`.
+2. Make a free Postgres database at https://neon.tech and copy its connection string.
+3. In Render, choose **New → Web Service**, pick this repository, runtime **Docker**, plan **Free**, and set:
+   - `CLOUDINARY_URL`: from step 1;
+   - `DATABASE_URL`: from step 2 (required here: without it the database would be wiped too);
+   - `JWT_SECRET`: a long random string, for example from `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`;
+   - `GEMINI_API_KEY` and the others as in Option A;
+   - `PUBLIC_URL` and `CORS_ORIGIN`: the address Render gives you;
+   - `JOB_CONCURRENCY=1`, `RENDER_WORKERS=1` and `MAX_UPLOAD_GB=1`, because the free instance is small.
+4. To check the keys before you deploy, add `CLOUDINARY_URL` to `backend/.env` and run
+   `cd backend && REAL=1 npx tsx src/dev/check-cloud.ts`. It uploads a 300 KB clip, processes and exports it, wipes
+   it from the disk, checks that everything comes back, and deletes it all from your account.
+
+What to expect on the free plans:
+
+- **Size.** Cloudinary's free plan takes at most 100 MB per video and 10 MB per picture. A bigger file still works
+  while the server is up, but it isn't copied, so it is lost when the server restarts (the log says
+  `[cloud] … not copied up`). Keep recordings under 100 MB, or use a paid Cloudinary plan or Option A.
+- **Space.** 25 credits a month, shared between storage and downloads (1 credit is about 1 GB). Each project keeps
+  its original, a smaller preview copy and its exports.
+- **Speed.** The free instance has a small share of one CPU, so processing and exports are slow. After 15 minutes
+  without visits it goes to sleep and takes about 30 seconds to wake.
+- Files are stored privately (Cloudinary's "authenticated" type): they have no public address, and the server
+  fetches them with signed requests. Deleting a project or an export deletes its copies.
+
+You can also use Cloudinary with Option A. It then serves as an off-site backup of every file.
+
 ## Option B: any machine with Docker
 
 ```
@@ -48,7 +88,7 @@ Workers on other machines need Postgres (`DATABASE_URL`) and shared storage. The
   - live workers, memory, and threads per ffmpeg.
 
   Point any Prometheus-compatible service at it, such as Grafana Cloud's free tier.
-- **Logs:** requests slower than 2 s are logged as `[slow]`. When an AI provider hits its limit, the log shows `[llm] … is resting`.
+- **Logs:** requests slower than 2 s are logged as `[slow]`. Files that couldn't be copied to Cloudinary are logged as `[cloud]`. When an AI provider hits its limit, the log shows `[llm] … is resting`.
 
 ## Checking it under load
 

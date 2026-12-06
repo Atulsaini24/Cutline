@@ -9,6 +9,7 @@ import { config, providerDetails, providers } from '../config'
 import { db, id, isPostgres, json, now, type Asset, type ProjectRow } from '../db'
 import { emit, evict } from '../realtime'
 import { assembleParts, dirs, ensure, extraAudioFile, saveBody } from '../storage'
+import { cloudOn, cloudSummary, forgetLater, forgetProject, pullFile, pullOnOpen, pushSoon } from '../cloud'
 import { cancelJob, cancelWhere, enqueue, publicJob, queueStats, type JobRow } from '../jobs/queue'
 import { styleFile } from '../jobs/style'
 import { angleFile, anglesDir } from '../jobs/angle'
@@ -60,6 +61,14 @@ import { buildSampleRaw } from '../../../shared/sample'
 import type { RawIndex } from '../../../shared/types'
 
 export const api = Router()
+// with Cloudinary on, a change to a project's files outside a job is copied up a few seconds later (see cloud.ts)
+api.use('/projects/:id', (req, res, next) => {
+  if (cloudOn && req.method !== 'GET')
+    res.on('finish', () => {
+      if (res.statusCode < 400) pushSoon(req.params.id)
+    })
+  next()
+})
 const wrap = (fn: (req: AuthedRequest, res: Response) => unknown) => async (req: any, res: Response) => {
   try {
     await fn(req, res)
@@ -100,6 +109,7 @@ const own = async (req: AuthedRequest) => {
     )
     .get(req.params.id, req.user.id, req.user.id)) as ProjectRow | undefined
   if (!p) throw new OpError(404, 'Project not found.')
+  await pullOnOpen(p.id)
   return p
 }
 /** Only the owner may delete a project or change who it is shared with. */
@@ -175,6 +185,7 @@ async function deleteProjectFiles(pid: string) {
     .prepare("SELECT id FROM jobs WHERE project_id = ? AND status IN ('queued', 'claimed', 'running')")
     .all(pid)) as { id: string }[]
   for (const j of live) await cancelJob(j.id)
+  await forgetProject(pid).catch(e => console.warn(`[cloud] couldn't delete ${pid}: ${(e as Error).message}`))
   const dir = dirs.project(pid)
   const remove = () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 })
   try {
@@ -211,6 +222,7 @@ api.get(
       vision: visionOn(),
       dub: ttsOn() && config.llm.id !== 'none',
       voices: VOICES,
+      storage: cloudOn ? 'cloudinary' : 'disk',
     })
   }),
 )
@@ -600,7 +612,7 @@ api.get(
     const p = await own(req)
     const a = json<Asset>(p.asset_json, { fileName: '' })
     const f = req.params.kind === 'proxy' ? a.proxy : req.params.kind === 'poster' ? a.poster : undefined
-    if (!f || !fs.existsSync(f)) throw new OpError(404, 'Not ready yet.')
+    if (!f || !(await pullFile(f))) throw new OpError(404, 'Not ready yet.')
     res.sendFile(f, { headers: { 'Cache-Control': 'private, max-age=3600' } })
   }),
 )
@@ -643,7 +655,7 @@ api.get(
     const n = Number(req.params.n)
     if (!Number.isInteger(n) || n < 1 || n > 99999) throw new OpError(400, 'Bad frame number.')
     const f = path.join(dirs.project(p.id), 'frames', `f_${String(n).padStart(5, '0')}.jpg`)
-    if (!fs.existsSync(f)) throw new OpError(404, 'No such frame.')
+    if (!(await pullFile(f))) throw new OpError(404, 'No such frame.')
     res.sendFile(f, { headers: { 'Cache-Control': 'private, max-age=86400' } })
   }),
 )
@@ -887,9 +899,11 @@ api.get(
   requireUser,
   wrap(async (req, res) => {
     const p = await own(req)
-    const f = extraAudioFile(p.id, req.params.asset)
-    if (!f) throw new OpError(404, 'No such audio clip.')
-    res.sendFile(f, { headers: { 'Cache-Control': 'private, max-age=86400' } })
+    const f = /^[\w-]{4,40}$/.test(req.params.asset)
+      ? path.join(dirs.audio(p.id), `${req.params.asset}.m4a`)
+      : null
+    if (!(await pullFile(f))) throw new OpError(404, 'No such audio clip.')
+    res.sendFile(f!, { headers: { 'Cache-Control': 'private, max-age=86400' } })
   }),
 )
 /* Match a reference style: upload a video you made or have rights to; it is measured and then deleted. */
@@ -935,6 +949,7 @@ api.delete(
   wrap(async (req, res) => {
     const p = await own(req)
     fs.rmSync(styleFile(p.id), { force: true })
+    forgetLater(styleFile(p.id))
     res.json({ ok: true })
   }),
 )
@@ -979,9 +994,11 @@ api.get(
   requireUser,
   wrap(async (req, res) => {
     const p = await own(req)
-    const f = angleFile(p.id, req.params.aid, 'proxy')
-    if (!f) throw new OpError(404, 'Not ready yet.')
-    res.sendFile(f, { headers: { 'Cache-Control': 'private, max-age=3600' } })
+    const f = /^ang_[\w-]{4,30}$/.test(req.params.aid)
+      ? path.join(anglesDir(p.id), `${req.params.aid}.proxy.mp4`)
+      : null
+    if (!(await pullFile(f))) throw new OpError(404, 'Not ready yet.')
+    res.sendFile(f!, { headers: { 'Cache-Control': 'private, max-age=3600' } })
   }),
 )
 /* ---------- make a video from clips and photos (see jobs/montage.ts) ---------- */
@@ -1065,7 +1082,7 @@ api.get(
     const p = await own(req)
     if (!/^m_[\w-]{4,30}$/.test(req.params.fid)) throw new OpError(400, 'Bad file id.')
     const f = thumbFile(p.id, req.params.fid)
-    if (!fs.existsSync(f)) throw new OpError(404, 'No thumbnail.')
+    if (!(await pullFile(f))) throw new OpError(404, 'No thumbnail.')
     res.sendFile(f, { headers: { 'Cache-Control': 'private, max-age=86400' } })
   }),
 )
@@ -1079,6 +1096,8 @@ api.delete(
     if (!st || !f) throw new OpError(404, 'No such file.')
     fs.rmSync(montageFile(p.id, f), { force: true })
     fs.rmSync(thumbFile(p.id, f.id), { force: true })
+    forgetLater(montageFile(p.id, f))
+    forgetLater(thumbFile(p.id, f.id))
     st.files = st.files.filter(x => x.id !== f.id)
     writeMontage(p.id, st)
     res.json({ files: st.files })
@@ -1361,8 +1380,10 @@ api.post(
     }
   }),
 )
-api.get('/stock/:id/file', (req, res) => {
+api.get('/stock/:id/file', async (req, res) => {
   const f = stockFile(String(req.params.id))
+  // a clip this server doesn't have yet (a new server or a wiped disk) is downloaded again
+  if (f && !fs.existsSync(f) && stockOn()) await fetchStock(String(req.params.id)).catch(() => {})
   if (!f || !fs.existsSync(f)) {
     res.status(404).json({ error: 'Not found' })
     return
@@ -1545,6 +1566,7 @@ api.post(
       .all(p.id, req.user.id)) as { id: string }[]) {
       await cancelWhere('render', { renderId: old.id }).catch(() => {})
       fs.rmSync(path.join(dirs.renders(p.id), old.id), { recursive: true, force: true })
+      forgetLater(path.join(dirs.renders(p.id), old.id))
       await db.prepare('DELETE FROM renders WHERE id = ?').run(old.id)
     }
     const rid = id('r_')
@@ -1602,7 +1624,7 @@ api.get(
   requireUser,
   wrap(async (req, res) => {
     const r = await ownRender(req)
-    if (!r.file_path || !fs.existsSync(r.file_path))
+    if (!r.file_path || !(await pullFile(r.file_path)))
       throw new OpError(
         404,
         r.status === 'expired'
@@ -1653,6 +1675,7 @@ api.delete(
     const r = await ownRender(req)
     await cancelWhere('render', { renderId: r.id })
     fs.rmSync(path.join(dirs.renders(r.project_id), r.id), { recursive: true, force: true })
+    forgetLater(path.join(dirs.renders(r.project_id), r.id))
     await db.prepare('DELETE FROM renders WHERE id = ?').run(r.id)
     res.json({ ok: true })
   }),
@@ -1729,7 +1752,7 @@ api.get(
   '/public/shares/:token/video',
   wrap(async (req, res) => {
     const s = await shareByToken(req.params.token)
-    if (s.render_status !== 'ready' || !s.file_path || !fs.existsSync(s.file_path))
+    if (s.render_status !== 'ready' || !s.file_path || !(await pullFile(s.file_path)))
       throw new OpError(410, 'This video expired.')
     res.sendFile(s.file_path, { headers: { 'Cache-Control': 'private, max-age=600' } })
   }),

@@ -75,7 +75,13 @@ server.listen(config.port, async () => {
           : 'off'
   console.log(`Cutline on http://localhost:${config.port}`)
   console.log(`  database:      ${isPostgres ? 'PostgreSQL' : 'SQLite (' + config.dbFile + ')'}`)
-  console.log(`  storage:       ${config.storageDir}`)
+  console.log(
+    `  storage:       ${config.storageDir}${config.cloudinary ? `, copied to Cloudinary (${config.cloudinary.cloud}/${config.cloudinary.folder})` : ''}`,
+  )
+  if (config.cloudinary && !isPostgres)
+    console.log(
+      '  note: with Cloudinary on a host whose disk is wiped, also set DATABASE_URL (Postgres): the SQLite file is on that disk',
+    )
   console.log(`  transcription: ${stt}`)
   console.log(
     `  edit agent:    ${config.llm.id === 'none' ? 'built-in planner. For any instruction, add a free GEMINI_API_KEY or GROQ_API_KEY, or run Ollama' : `${config.llm.label}, ${config.llm.model}`}`,

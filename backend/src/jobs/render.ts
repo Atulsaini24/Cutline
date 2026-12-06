@@ -6,11 +6,12 @@ import { config } from '../config'
 import { db, json, now, type Asset, type ProjectRow } from '../db'
 import { emit } from '../realtime'
 import { dirs, ensure, extraAudioFile } from '../storage'
+import { forgetLater, pushFile } from '../cloud'
 import { loudness, motionTrack, probe, run } from '../media/ffmpeg'
 import { register, onFinalFailure, onCancel } from './queue'
 import { buildIndex } from '../../../shared/analysis'
 import { BROLL_LIBRARY } from '../../../shared/sample'
-import { stockFile } from '../media/stock'
+import { fetchStock, stockFile } from '../media/stock'
 import {
   captionCues,
   lookInfo,
@@ -396,7 +397,16 @@ register('render', async ({ payload, progress, signal }) => {
   const opts = renderOptions(r)
   const asset = json<Asset>(p.asset_json, { fileName: '' })
   const raw = json<RawIndex | null>(p.index_json, null)
-  const src = asset.original ?? asset.demoFootage ?? asset.proxy
+  // the original; if it is gone (too big to keep in Cloudinary, and the disk was wiped), the preview copy, so the
+  // export still works at a lower quality
+  const preferred = asset.original ?? asset.demoFootage ?? asset.proxy
+  const fromProxy = !!(
+    asset.original &&
+    !fs.existsSync(asset.original) &&
+    asset.proxy &&
+    fs.existsSync(asset.proxy)
+  )
+  const src = fromProxy ? asset.proxy : preferred
   if (!src || !fs.existsSync(src))
     throw new Error(
       asset.synthetic
@@ -544,6 +554,12 @@ register('render', async ({ payload, progress, signal }) => {
     : ''
   const seams = new Map(seamTransitions(ranges, state.fx).map(sm => [sm.k, sm]))
   let transOn = hasVideo
+  // a stock clip this server doesn't have (a new server, or a wiped disk) is downloaded again from Pexels
+  if (!vertical)
+    for (const b of state.broll ?? []) {
+      const f = stockFile(b.asset)
+      if (f && !fs.existsSync(f)) await fetchStock(b.asset).catch(() => {})
+    }
   // B-roll windows on the output timeline (the main edit only: Shorts are reframed close-ups)
   const brollWins = vertical
     ? []
@@ -568,7 +584,9 @@ register('render', async ({ payload, progress, signal }) => {
   if (camsUsed && !vertical)
     vchain = `scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},setsar=1`
   let burn = !!ass
-  let note: string | null = null
+  let note: string | null = fromProxy
+    ? 'Made from the preview copy (540p): the original upload is no longer on the server. Upload it again for full quality.'
+    : null
   const dubbed =
     dub && dubLines
       ? await buildDub(
@@ -900,6 +918,8 @@ register('render', async ({ payload, progress, signal }) => {
     note = [note, `Reframed ${reframed} clip${reframed > 1 ? 's' : ''} to follow the action.`]
       .filter(Boolean)
       .join(' ')
+  // the lasting copy, before it is shown as ready (exact previews are throwaway)
+  if (r.kind !== 'preview') await pushFile(final, p.id)
   await update(r.id, {
     status: 'ready',
     progress: 1,
@@ -920,7 +940,10 @@ onCancel(j => {
   void (async () => {
     const r = (await db.prepare('SELECT project_id FROM renders WHERE id = ?').get(rid)) as
       { project_id: string } | undefined
-    if (r) fs.rmSync(path.join(dirs.renders(r.project_id), rid), { recursive: true, force: true })
+    if (r) {
+      fs.rmSync(path.join(dirs.renders(r.project_id), rid), { recursive: true, force: true })
+      forgetLater(path.join(dirs.renders(r.project_id), rid))
+    }
     await update(rid, { status: 'canceled', error: null })
   })().catch(() => {})
 })
@@ -933,6 +956,7 @@ export async function sweepStorage() {
     .all(cutoff)) as RenderRow[]
   for (const r of old) {
     fs.rmSync(path.join(dirs.renders(r.project_id), r.id), { recursive: true, force: true })
+    forgetLater(path.join(dirs.renders(r.project_id), r.id))
     await db
       .prepare("UPDATE renders SET status = 'expired', file_path = NULL, updated_at = ? WHERE id = ?")
       .run(now(), r.id)

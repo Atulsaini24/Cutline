@@ -24,6 +24,9 @@ services:
       # a free Neon Postgres URL; leave empty to use SQLite on the disk
       - key: DATABASE_URL
         sync: false
+      # optional: Cloudinary keeps a lasting copy of every file (cloudinary://<key>:<secret>@<cloud>)
+      - key: CLOUDINARY_URL
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: GROQ_API_KEY

@@ -202,6 +202,10 @@ export async function initDb() {
       project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       role TEXT NOT NULL DEFAULT 'editor', added_at ${BIG} NOT NULL, PRIMARY KEY (project_id, user_id));
     CREATE INDEX IF NOT EXISTS members_user ON project_members(user_id);
+    CREATE TABLE IF NOT EXISTS cloud_files (
+      path TEXT PRIMARY KEY, project_id TEXT NOT NULL, rtype TEXT NOT NULL, public_id TEXT NOT NULL,
+      format TEXT NOT NULL DEFAULT '', size ${BIG} NOT NULL, mtime ${BIG} NOT NULL, error TEXT, updated_at ${BIG} NOT NULL);
+    CREATE INDEX IF NOT EXISTS cloud_files_project ON cloud_files(project_id);
   `)
 }
 async function addColumn(table: string, column: string, type: string) {

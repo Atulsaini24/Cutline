@@ -85,6 +85,29 @@ function pickStt(): SttId {
   return 'local' // tried at index time; falls back to speech segments if the package isn't installed
 }
 
+/** Cloudinary keeps the lasting copy of every project's files (see cloud.ts). CLOUDINARY_URL is
+ *  cloudinary://<api_key>:<api_secret>@<cloud_name>, as shown on the Cloudinary dashboard. */
+function pickCloudinary() {
+  let cloud = env('CLOUDINARY_CLOUD_NAME'),
+    key = env('CLOUDINARY_API_KEY'),
+    secret = env('CLOUDINARY_API_SECRET')
+  const url = env('CLOUDINARY_URL')
+  if (url) {
+    const m = /^cloudinary:\/\/([^:]+):([^@]+)@([^/?#]+)/.exec(url)
+    if (!m)
+      throw new Error('CLOUDINARY_URL should look like cloudinary://<api_key>:<api_secret>@<cloud_name>')
+    ;[key, secret, cloud] = [decodeURIComponent(m[1]), decodeURIComponent(m[2]), m[3]]
+  }
+  if (!cloud || !key || !secret) return null
+  return {
+    cloud,
+    key,
+    secret,
+    folder: env('CLOUDINARY_FOLDER', 'cutline').replace(/^\/+|\/+$/g, '') || 'cutline',
+    api: env('CLOUDINARY_API_BASE', 'https://api.cloudinary.com/v1_1').replace(/\/+$/, '') + '/' + cloud,
+  }
+}
+
 const llmId = pickLlm()
 const llmPreset = llmId === 'none' ? null : LLM_PRESETS[llmId]
 const sttId = pickStt()
@@ -102,6 +125,7 @@ export const config = {
   storageDir: storage,
   dbFile: path.join(storage, 'cutline.db'),
   databaseUrl: env('DATABASE_URL'),
+  cloudinary: pickCloudinary(),
   llm: {
     id: llmId,
     label: llmPreset?.label ?? 'Built-in planner',
