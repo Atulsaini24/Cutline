@@ -12,7 +12,14 @@
     "typecheck": "npm run typecheck --prefix backend && npm run typecheck --prefix frontend",
     "test": "npm run test:unit --prefix backend",
     "test:e2e": "npm test --prefix backend",
-    "mock-ai": "npm run mock-ai --prefix backend"
+    "mock-ai": "npm run mock-ai --prefix backend",
+    "format": "prettier --write \"backend/src/**/*.ts\" \"frontend/src/**/*.{ts,tsx,css}\" \"shared/**/*.ts\"",
+    "format:check": "prettier --check \"backend/src/**/*.ts\" \"frontend/src/**/*.{ts,tsx,css}\" \"shared/**/*.ts\""
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "prettier": "3.10.2"
+  }
 }

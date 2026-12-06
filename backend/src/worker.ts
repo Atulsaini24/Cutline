@@ -14,14 +14,18 @@ import './jobs/montage'
 
 await initDb()
 await startQueue('worker')
-console.log(`Cutline worker ${WORKER_ID}: ${config.jobConcurrency} jobs at a time, ${config.renderWorkers} render segments each, ${isPostgres ? 'PostgreSQL' : 'SQLite'}`)
+console.log(
+  `Cutline worker ${WORKER_ID}: ${config.jobConcurrency} jobs at a time, ${config.renderWorkers} render segments each, ${isPostgres ? 'PostgreSQL' : 'SQLite'}`,
+)
 
 let stopping = false
 const shutdown = async (sig: string) => {
-  if (stopping) return; stopping = true
+  if (stopping) return
+  stopping = true
   const n = await stopQueue().catch(() => 0)
   console.log(`${sig}: handed ${n} running job(s) back to the queue`)
-  await db.close().catch(() => {}); process.exit(0)
+  await db.close().catch(() => {})
+  process.exit(0)
 }
 process.on('SIGINT', () => void shutdown('SIGINT'))
 process.on('SIGTERM', () => void shutdown('SIGTERM'))

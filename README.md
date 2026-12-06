@@ -98,6 +98,8 @@ Then `npm run test:e2e` also checks transcription, plan parsing, the repair roun
 
 ## Deploy for free
 
+Step-by-step hosting (a Render blueprint, health checks, metrics and a load test) is in [DEPLOY.md](DEPLOY.md).
+
 The whole app is one process. With Docker:
 
 ```bash

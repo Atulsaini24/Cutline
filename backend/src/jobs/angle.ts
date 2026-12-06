@@ -16,39 +16,88 @@ export const anglesDir = (pid: string) => path.join(dirs.project(pid), 'angles')
 export function angleFile(pid: string, aid: string, kind: 'original' | 'proxy') {
   if (!/^ang_[\w-]{4,30}$/.test(aid)) return null
   const dir = anglesDir(pid)
-  if (kind === 'proxy') { const f = path.join(dir, `${aid}.proxy.mp4`); return fs.existsSync(f) ? f : null }
-  const f = fs.existsSync(dir) ? fs.readdirSync(dir).find(x => x.startsWith(aid + '.') && !x.includes('.proxy.') && !x.endsWith('.part')) : null
+  if (kind === 'proxy') {
+    const f = path.join(dir, `${aid}.proxy.mp4`)
+    return fs.existsSync(f) ? f : null
+  }
+  const f = fs.existsSync(dir)
+    ? fs.readdirSync(dir).find(x => x.startsWith(aid + '.') && !x.includes('.proxy.') && !x.endsWith('.part'))
+    : null
   return f ? path.join(dir, f) : null
 }
 
 register('angle', async ({ payload, progress, signal }) => {
-  const pid: string = payload.projectId, aid: string = payload.angleId, name: string = payload.name
+  const pid: string = payload.projectId,
+    aid: string = payload.angleId,
+    name: string = payload.name
   const p = (await db.prepare('SELECT * FROM projects WHERE id = ?').get(pid)) as ProjectRow | undefined
   if (!p) return { skipped: 'project deleted' }
-  const file = angleFile(pid, aid, 'original'); if (!file) throw new Error('The angle file is missing. Add it again.')
+  const file = angleFile(pid, aid, 'original')
+  if (!file) throw new Error('The angle file is missing. Add it again.')
   progress(0.03, 'reading the angle')
   const info = await probe(file)
   if (!info.hasVideo) throw new Error('That file has no picture, so it can’t be a camera angle.')
   progress(0.06, 'making a preview copy')
-  await makeProxy(file, path.join(ensure(anglesDir(pid)), `${aid}.proxy.mp4`), info.duration, f => progress(0.06 + f * 0.6, 'making a preview copy'), true)
+  await makeProxy(
+    file,
+    path.join(ensure(anglesDir(pid)), `${aid}.proxy.mp4`),
+    info.duration,
+    f => progress(0.06 + f * 0.6, 'making a preview copy'),
+    true,
+  )
   // line it up by sound: the main recording's audio against the angle's
   const asset = json<Asset>(p.asset_json, { fileName: '' })
-  let offset = 0, conf = 0, how = 'no sound to match, placed at the start: nudge it in the Media panel'
+  let offset = 0,
+    conf = 0,
+    how = 'no sound to match, placed at the start: nudge it in the Media panel'
   if (info.hasAudio && asset.hasAudio !== false) {
     progress(0.7, 'lining it up by sound')
-    const main = await envelope(asset.audio && fs.existsSync(asset.audio) ? asset.audio : asset.original!, signal)
+    const main = await envelope(
+      asset.audio && fs.existsSync(asset.audio) ? asset.audio : asset.original!,
+      signal,
+    )
     const ang = await envelope(file, signal)
-    if (silent(main) || silent(ang)) how = `${silent(main) ? 'your recording' : 'this angle'} has no sound to match, so it starts at the beginning: nudge it in the Media panel`
+    if (silent(main) || silent(ang))
+      how = `${silent(main) ? 'your recording' : 'this angle'} has no sound to match, so it starts at the beginning: nudge it in the Media panel`
     else {
-      const r = alignEnvelopes(main, ang); offset = r.offset; conf = r.conf
-      how = conf >= 0.35 ? 'lined up by sound' : 'lined up by sound, but the match is weak: check it and nudge if needed'
+      const r = alignEnvelopes(main, ang)
+      offset = r.offset
+      conf = r.conf
+      how =
+        conf >= 0.35
+          ? 'lined up by sound'
+          : 'lined up by sound, but the match is weak: check it and nudge if needed'
     }
   }
   progress(0.95, 'adding it to the edit')
   const fresh = (await db.prepare('SELECT * FROM projects WHERE id = ?').get(pid)) as ProjectRow
-  const out = await commitOps(fresh, fresh.head, [{ type: 'addAngle', author: 'user', runId: null, label: `Added camera angle “${name}”`, p: { angle: { id: aid, name, offset, dur: info.duration, conf } } } as any], { rebase: true, userId: payload.userId })
-  emit(pid, { type: 'ops', head: out.head, records: out.records, clientId: 'angle', by: { id: payload.userId, name: 'Camera angle' } })
+  const out = await commitOps(
+    fresh,
+    fresh.head,
+    [
+      {
+        type: 'addAngle',
+        author: 'user',
+        runId: null,
+        label: `Added camera angle “${name}”`,
+        p: { angle: { id: aid, name, offset, dur: info.duration, conf } },
+      } as any,
+    ],
+    { rebase: true, userId: payload.userId },
+  )
+  emit(pid, {
+    type: 'ops',
+    head: out.head,
+    records: out.records,
+    clientId: 'angle',
+    by: { id: payload.userId, name: 'Camera angle' },
+  })
   emit(pid, { type: 'angle', angleId: aid, name, offset, conf, how })
   return { offset, conf, how }
 })
-onFinalFailure(j => { if (j.type === 'angle' && j.project_id) { const pl = json<any>(j.payload, {}); emit(j.project_id, { type: 'angle', angleId: pl.angleId, error: j.error }) } })
+onFinalFailure(j => {
+  if (j.type === 'angle' && j.project_id) {
+    const pl = json<any>(j.payload, {})
+    emit(j.project_id, { type: 'angle', angleId: pl.angleId, error: j.error })
+  }
+})

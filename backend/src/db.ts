@@ -15,7 +15,14 @@ pg.types.setTypeParser(pg.types.builtins.INT8, val => Number(val))
 let sqliteDb: Database.Database | null = null
 let pgPool: pg.Pool | null = null
 if (isPostgres) {
-  pgPool = new pg.Pool({ connectionString: config.databaseUrl, ssl: /sslmode=disable|localhost|127\.0\.0\.1/.test(config.databaseUrl) ? undefined : { rejectUnauthorized: false }, max: 20, idleTimeoutMillis: 30000 })
+  pgPool = new pg.Pool({
+    connectionString: config.databaseUrl,
+    ssl: /sslmode=disable|localhost|127\.0\.0\.1/.test(config.databaseUrl)
+      ? undefined
+      : { rejectUnauthorized: false },
+    max: 20,
+    idleTimeoutMillis: 30000,
+  })
   pgPool.on('error', e => console.error('[db] idle Postgres client error:', e.message))
 } else {
   sqliteDb = new Database(config.dbFile)
@@ -28,11 +35,25 @@ if (isPostgres) {
 const txClient = new AsyncLocalStorage<pg.PoolClient>()
 const pgQuery = (sql: string, values: any[]) => (txClient.getStore() ?? pgPool!).query(sql, values)
 
-const isNamed = (params: any[]) => params.length === 1 && params[0] && typeof params[0] === 'object' && !Array.isArray(params[0]) && !(params[0] instanceof Date) && !Buffer.isBuffer(params[0])
+const isNamed = (params: any[]) =>
+  params.length === 1 &&
+  params[0] &&
+  typeof params[0] === 'object' &&
+  !Array.isArray(params[0]) &&
+  !(params[0] instanceof Date) &&
+  !Buffer.isBuffer(params[0])
 function toPg(sql: string, params: any[]): { sql: string; values: any[] } {
   if (isNamed(params)) {
-    const obj = params[0]; const values: any[] = []; let i = 1
-    return { sql: sql.replace(/@([a-zA-Z0-9_]+)/g, (_, key) => { values.push(obj[key]); return `$${i++}` }), values }
+    const obj = params[0]
+    const values: any[] = []
+    let i = 1
+    return {
+      sql: sql.replace(/@([a-zA-Z0-9_]+)/g, (_, key) => {
+        values.push(obj[key])
+        return `$${i++}`
+      }),
+      values,
+    }
   }
   let i = 1
   return { sql: sql.replace(/\?/g, () => `$${i++}`), values: params }
@@ -43,21 +64,31 @@ export const db = {
   prepare(sql: string) {
     return {
       async get<T = any>(...params: any[]): Promise<T | undefined> {
-        if (pgPool) { const q = toPg(sql, params); return (await pgQuery(q.sql, q.values)).rows[0] as T }
+        if (pgPool) {
+          const q = toPg(sql, params)
+          return (await pgQuery(q.sql, q.values)).rows[0] as T
+        }
         return sqliteDb!.prepare(sql).get(...sqliteArgs(params)) as T
       },
       async all<T = any>(...params: any[]): Promise<T[]> {
-        if (pgPool) { const q = toPg(sql, params); return (await pgQuery(q.sql, q.values)).rows as T[] }
+        if (pgPool) {
+          const q = toPg(sql, params)
+          return (await pgQuery(q.sql, q.values)).rows as T[]
+        }
         return sqliteDb!.prepare(sql).all(...sqliteArgs(params)) as T[]
       },
       async run(...params: any[]): Promise<{ changes: number }> {
-        if (pgPool) { const q = toPg(sql, params); return { changes: (await pgQuery(q.sql, q.values)).rowCount ?? 0 } }
+        if (pgPool) {
+          const q = toPg(sql, params)
+          return { changes: (await pgQuery(q.sql, q.values)).rowCount ?? 0 }
+        }
         return { changes: sqliteDb!.prepare(sql).run(...sqliteArgs(params)).changes }
       },
     }
   },
   async exec(sql: string): Promise<void> {
-    if (pgPool) await pgQuery(sql, []); else sqliteDb!.exec(sql)
+    if (pgPool) await pgQuery(sql, [])
+    else sqliteDb!.exec(sql)
   },
   /** All-or-nothing. Every db call made inside `fn` is part of the transaction. */
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
@@ -69,19 +100,39 @@ export const db = {
         const res = await txClient.run(client, fn)
         await client.query('COMMIT')
         return res
-      } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e } finally { client.release() }
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => {})
+        throw e
+      } finally {
+        client.release()
+      }
     }
     // better-sqlite3 is synchronous, so its own transaction() can't wrap an async function.
     // A lock keeps transactions from interleaving; the body only awaits our synchronous queries.
-    const prev = sqliteLock; let release!: () => void
-    sqliteLock = new Promise<void>(r => { release = r })
+    const prev = sqliteLock
+    let release!: () => void
+    sqliteLock = new Promise<void>(r => {
+      release = r
+    })
     await prev
     try {
       sqliteDb!.exec('BEGIN IMMEDIATE')
-      try { const res = await fn(); sqliteDb!.exec('COMMIT'); return res } catch (e) { if (sqliteDb!.inTransaction) sqliteDb!.exec('ROLLBACK'); throw e }
-    } finally { release() }
+      try {
+        const res = await fn()
+        sqliteDb!.exec('COMMIT')
+        return res
+      } catch (e) {
+        if (sqliteDb!.inTransaction) sqliteDb!.exec('ROLLBACK')
+        throw e
+      }
+    } finally {
+      release()
+    }
   },
-  async close() { if (pgPool) await pgPool.end(); else sqliteDb?.close() },
+  async close() {
+    if (pgPool) await pgPool.end()
+    else sqliteDb?.close()
+  },
 }
 let sqliteLock: Promise<void> = Promise.resolve()
 
@@ -154,14 +205,51 @@ export async function initDb() {
   `)
 }
 async function addColumn(table: string, column: string, type: string) {
-  if (isPostgres) { await db.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${type}`); return }
+  if (isPostgres) {
+    await db.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${type}`)
+    return
+  }
   const cols = (await db.prepare(`PRAGMA table_info(${table})`).all()) as { name: string }[]
   if (!cols.some(c => c.name === column)) await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
 }
 
 export const id = (prefix = '') => prefix + crypto.randomBytes(9).toString('base64url')
 export const now = () => Date.now()
-export const json = <T,>(s: string | null | undefined, fallback: T): T => { try { return s ? JSON.parse(s) as T : fallback } catch { return fallback } }
+export const json = <T>(s: string | null | undefined, fallback: T): T => {
+  try {
+    return s ? (JSON.parse(s) as T) : fallback
+  } catch {
+    return fallback
+  }
+}
 
-export interface ProjectRow { id: string; user_id: string; title: string; status: string; duration: number; head: number; index_json: string | null; asset_json: string | null; error: string | null; created_at: number; updated_at: number }
-export interface Asset { fileName: string; original?: string; proxy?: string; poster?: string; audio?: string; width?: number; height?: number; fps?: number; codec?: string; size?: number; synthetic?: boolean; demoFootage?: string; hasAudio?: boolean; hasVideo?: boolean; loudness?: number | null }
+export interface ProjectRow {
+  id: string
+  user_id: string
+  title: string
+  status: string
+  duration: number
+  head: number
+  index_json: string | null
+  asset_json: string | null
+  error: string | null
+  created_at: number
+  updated_at: number
+}
+export interface Asset {
+  fileName: string
+  original?: string
+  proxy?: string
+  poster?: string
+  audio?: string
+  width?: number
+  height?: number
+  fps?: number
+  codec?: string
+  size?: number
+  synthetic?: boolean
+  demoFootage?: string
+  hasAudio?: boolean
+  hasVideo?: boolean
+  loudness?: number | null
+}

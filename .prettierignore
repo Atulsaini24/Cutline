@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-single/
+storage/
+backend/storage/
+backend/assets/
+frontend/public/
+**/package-lock.json
+*.md
+*.yml
+*.yaml
+*.html

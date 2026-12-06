@@ -12,7 +12,13 @@ const F = [
 
 test('frame search merges neighbouring hits into moments', () => {
   const hits = searchFrames(F, 'mixing console', 4000)
-  assert.deepEqual(hits.map(h => [h.a, h.b]), [[4000, 12000], [16000, 20000]])
+  assert.deepEqual(
+    hits.map(h => [h.a, h.b]),
+    [
+      [4000, 12000],
+      [16000, 20000],
+    ],
+  )
 })
 
 test('frame search ignores filler words and plurals, and needs every word for short queries', () => {

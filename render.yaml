@@ -1,0 +1,43 @@
+# Render blueprint: one Docker service that runs the API, the job workers and the web app, with a disk for
+# uploads and exports. In the Render dashboard: New > Blueprint > pick this repository. See DEPLOY.md.
+services:
+  - type: web
+    name: cutline
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    # a persistent disk needs a paid instance; videos are too big for memory-only free instances
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 20
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: STORAGE_DIR
+        value: /data
+      - key: JWT_SECRET
+        generateValue: true
+      - key: METRICS_TOKEN
+        generateValue: true
+      # a free Neon Postgres URL; leave empty to use SQLite on the disk
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      # the address the site is served at, e.g. https://cutline.onrender.com
+      - key: PUBLIC_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: JOB_CONCURRENCY
+        value: "1"
+      - key: RENDER_WORKERS
+        value: "2"
+      - key: MAX_UPLOAD_GB
+        value: "4"

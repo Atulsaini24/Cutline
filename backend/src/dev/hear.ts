@@ -6,6 +6,16 @@ import { execFileSync } from 'node:child_process'
 import ffmpegPath from 'ffmpeg-static'
 import { transcribeCommand } from '../ai/transcribe'
 const out = process.argv[2] + '.m4a'
-execFileSync(ffmpegPath as any, ['-y', '-loglevel', 'error', '-i', process.argv[2], '-vn', '-c:a', 'aac', out])
+execFileSync(ffmpegPath as any, [
+  '-y',
+  '-loglevel',
+  'error',
+  '-i',
+  process.argv[2],
+  '-vn',
+  '-c:a',
+  'aac',
+  out,
+])
 console.log(await transcribeCommand(fs.readFileSync(out), 'audio/mp4'))
 fs.rmSync(out)

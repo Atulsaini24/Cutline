@@ -3,7 +3,10 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 
 const env = (k: string, d = '') => (process.env[k] ?? d).trim()
-const num = (k: string, d: number) => { const v = Number(process.env[k]); return Number.isFinite(v) && process.env[k] !== '' ? v : d }
+const num = (k: string, d: number) => {
+  const v = Number(process.env[k])
+  return Number.isFinite(v) && process.env[k] !== '' ? v : d
+}
 const storage = path.resolve(env('STORAGE_DIR', './storage'))
 const production = env('NODE_ENV') === 'production'
 
@@ -19,24 +22,54 @@ const production = env('NODE_ENV') === 'production'
 export type LlmId = 'gemini' | 'groq' | 'openrouter' | 'ollama' | 'custom' | 'none'
 export type SttId = 'groq' | 'local' | 'custom' | 'none'
 
-const LLM_PRESETS: Record<Exclude<LlmId, 'none'>, { label: string; baseUrl: string; model: string; keyVar: string; contextWords: number }> = {
+const LLM_PRESETS: Record<
+  Exclude<LlmId, 'none'>,
+  { label: string; baseUrl: string; model: string; keyVar: string; contextWords: number }
+> = {
   // Gemini's OpenAI-compatible endpoint. Free tier has a very large context window, so whole
   // transcripts fit. Get a key at https://aistudio.google.com/apikey
-  gemini: { label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-flash-lite-latest', keyVar: 'GEMINI_API_KEY', contextWords: 60000 },
+  gemini: {
+    label: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    model: 'gemini-flash-lite-latest',
+    keyVar: 'GEMINI_API_KEY',
+    contextWords: 60000,
+  },
   // Very fast; the free tier limits tokens per minute, so long transcripts are trimmed.
   // Get a key at https://console.groq.com/keys
-  groq: { label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keyVar: 'GROQ_API_KEY', contextWords: 5000 },
+  groq: {
+    label: 'Groq',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    model: 'openai/gpt-oss-120b',
+    keyVar: 'GROQ_API_KEY',
+    contextWords: 5000,
+  },
   // Models whose name ends in ":free" cost nothing. https://openrouter.ai/keys
-  openrouter: { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'meta-llama/llama-3.3-70b-instruct:free', keyVar: 'OPENROUTER_API_KEY', contextWords: 20000 },
+  openrouter: {
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    model: 'meta-llama/llama-3.3-70b-instruct:free',
+    keyVar: 'OPENROUTER_API_KEY',
+    contextWords: 20000,
+  },
   // Fully offline. Install https://ollama.com then `ollama pull qwen2.5:7b`.
-  ollama: { label: 'Ollama (local)', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b', keyVar: '', contextWords: 9000 },
+  ollama: {
+    label: 'Ollama (local)',
+    baseUrl: 'http://localhost:11434',
+    model: 'qwen2.5:7b',
+    keyVar: '',
+    contextWords: 9000,
+  },
   // Anything that speaks the OpenAI chat API (LM Studio, llama.cpp server, vLLM, ...).
   custom: { label: 'OpenAI-compatible', baseUrl: '', model: '', keyVar: 'LLM_API_KEY', contextWords: 12000 },
 }
 
 function pickLlm(): LlmId {
   const forced = env('LLM_PROVIDER').toLowerCase()
-  if (forced) return (['gemini', 'groq', 'openrouter', 'ollama', 'custom', 'none'].includes(forced) ? forced : 'none') as LlmId
+  if (forced)
+    return (
+      ['gemini', 'groq', 'openrouter', 'ollama', 'custom', 'none'].includes(forced) ? forced : 'none'
+    ) as LlmId
   if (env('GEMINI_API_KEY')) return 'gemini'
   if (env('GROQ_API_KEY')) return 'groq'
   if (env('OPENROUTER_API_KEY')) return 'openrouter'
@@ -59,7 +92,12 @@ const sttId = pickStt()
 export const config = {
   production,
   port: num('PORT', 8787),
-  jwtSecret: env('JWT_SECRET') || crypto.createHash('sha256').update('cutline-dev:' + storage).digest('hex'),
+  jwtSecret:
+    env('JWT_SECRET') ||
+    crypto
+      .createHash('sha256')
+      .update('cutline-dev:' + storage)
+      .digest('hex'),
   jwtSecretIsDefault: !env('JWT_SECRET'),
   storageDir: storage,
   dbFile: path.join(storage, 'cutline.db'),
@@ -91,7 +129,10 @@ export const config = {
   renderTtlDays: Math.max(1, num('RENDER_TTL_DAYS', 7)),
   /** free stock footage search for B-roll (https://www.pexels.com/api/); off without a key */
   pexelsKey: env('PEXELS_API_KEY'),
-  corsOrigin: env('CORS_ORIGIN', 'http://localhost:5173').split(',').map(s => s.trim()).filter(Boolean),
+  corsOrigin: env('CORS_ORIGIN', 'http://localhost:5173')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean),
   publicUrl: env('PUBLIC_URL'),
   partSize: 8 * 1024 * 1024,
   maxUpload: num('MAX_UPLOAD_GB', 20) * 1024 ** 3,
@@ -101,11 +142,36 @@ export type LlmProvider = typeof config.llm
 /** Other free providers with a key in .env, tried in order when the main one is busy or down. */
 export const llmBackups: LlmProvider[] = (['gemini', 'groq', 'openrouter'] as const)
   .filter(id => id !== config.llm.id && env(LLM_PRESETS[id].keyVar) && env('LLM_FALLBACK') !== 'off')
-  .map(id => { const pr = LLM_PRESETS[id]; return { ...config.llm, id, label: pr.label, baseUrl: pr.baseUrl, apiKey: env(pr.keyVar), model: pr.model, contextWords: pr.contextWords, timeoutMs: 60_000 } })
+  .map(id => {
+    const pr = LLM_PRESETS[id]
+    return {
+      ...config.llm,
+      id,
+      label: pr.label,
+      baseUrl: pr.baseUrl,
+      apiKey: env(pr.keyVar),
+      model: pr.model,
+      contextWords: pr.contextWords,
+      timeoutMs: 60_000,
+    }
+  })
 
 /** Short ids the frontend switches on; details for the Settings page. */
-export const providers = (): { transcribe: SttId; agent: LlmId } => ({ transcribe: config.stt.id, agent: config.llm.id })
+export const providers = (): { transcribe: SttId; agent: LlmId } => ({
+  transcribe: config.stt.id,
+  agent: config.llm.id,
+})
 export const providerDetails = () => ({
-  agent: { id: config.llm.id, label: config.llm.label, model: config.llm.model || null, configured: config.llm.id !== 'none' },
-  transcribe: { id: config.stt.id as SttId, model: config.stt.id === 'local' ? config.stt.localModel : config.stt.id === 'none' ? null : config.stt.model, configured: config.stt.id !== 'none' } as { id: SttId; model: string | null; configured: boolean },
+  agent: {
+    id: config.llm.id,
+    label: config.llm.label,
+    model: config.llm.model || null,
+    configured: config.llm.id !== 'none',
+  },
+  transcribe: {
+    id: config.stt.id as SttId,
+    model:
+      config.stt.id === 'local' ? config.stt.localModel : config.stt.id === 'none' ? null : config.stt.model,
+    configured: config.stt.id !== 'none',
+  } as { id: SttId; model: string | null; configured: boolean },
 })

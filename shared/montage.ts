@@ -26,7 +26,11 @@ export interface MontageFile {
 export type Motion = 'in' | 'out' | 'left' | 'right' | 'none'
 export const MOTIONS: Motion[] = ['in', 'out', 'left', 'right', 'none']
 export type Aspect = '16:9' | '9:16' | '1:1'
-export const ASPECTS: Record<Aspect, [number, number]> = { '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1080, 1080] }
+export const ASPECTS: Record<Aspect, [number, number]> = {
+  '16:9': [1920, 1080],
+  '9:16': [1080, 1920],
+  '1:1': [1080, 1080],
+}
 
 export interface Piece {
   file: string
@@ -61,17 +65,48 @@ export const pieceDur = (p: Piece) => p.e - p.s
 /** What the prompt asks for, read with simple rules (also used to fill gaps in an AI plan). */
 export function readPrompt(prompt: string) {
   const t = prompt.toLowerCase()
-  const secs = /(\d+(?:\.\d+)?)\s*(?:s\b|sec|second)/.exec(t), mins = /(\d+(?:\.\d+)?)\s*(?:m\b|min|minute)/.exec(t)
+  const secs = /(\d+(?:\.\d+)?)\s*(?:s\b|sec|second)/.exec(t),
+    mins = /(\d+(?:\.\d+)?)\s*(?:m\b|min|minute)/.exec(t)
   const target = secs ? Number(secs[1]) * 1000 : mins ? Number(mins[1]) * 60000 : null
-  const aspect: Aspect | null = /vertical|portrait|reel|short|tiktok|story|9:16/.test(t) ? '9:16' : /square|1:1|instagram post/.test(t) ? '1:1' : /landscape|youtube|16:9|widescreen/.test(t) ? '16:9' : null
+  const aspect: Aspect | null = /vertical|portrait|reel|short|tiktok|story|9:16/.test(t)
+    ? '9:16'
+    : /square|1:1|instagram post/.test(t)
+      ? '1:1'
+      : /landscape|youtube|16:9|widescreen/.test(t)
+        ? '16:9'
+        : null
   const calm = /calm|slow|relax|peace|gentle|soft|wedding|memor|nostalg|emotional|romantic|sad/.test(t)
   const energetic = /energ|upbeat|fast|hype|exciting|party|sport|action|dynamic|punchy/.test(t)
   const noMusic = /no music|without music|keep (the )?(original )?sound/.test(t)
   const noTrans = /no transition|hard cut|jump cut|straight cut/.test(t)
-  const look: LookId | null = /black and white|b&w|monochrome/.test(t) ? 'mono' : /cinematic|film|movie/.test(t) ? 'cinematic' : /vintage|retro|old|nostalg/.test(t) ? 'vintage' : /warm|golden|sunset|cosy|cozy/.test(t) ? 'warm' : /vivid|colourful|colorful|bright|pop/.test(t) ? 'vivid' : /cool|blue|modern|tech/.test(t) ? 'cool' : null
-  const titleM = /title[d]?\s*(?:it\s*)?["“']([^"”']{1,80})["”']/.exec(prompt) ?? /called\s*["“']([^"”']{1,80})["”']/.exec(prompt)
+  const look: LookId | null = /black and white|b&w|monochrome/.test(t)
+    ? 'mono'
+    : /cinematic|film|movie/.test(t)
+      ? 'cinematic'
+      : /vintage|retro|old|nostalg/.test(t)
+        ? 'vintage'
+        : /warm|golden|sunset|cosy|cozy/.test(t)
+          ? 'warm'
+          : /vivid|colourful|colorful|bright|pop/.test(t)
+            ? 'vivid'
+            : /cool|blue|modern|tech/.test(t)
+              ? 'cool'
+              : null
+  const titleM =
+    /title[d]?\s*(?:it\s*)?["“']([^"”']{1,80})["”']/.exec(prompt) ??
+    /called\s*["“']([^"”']{1,80})["”']/.exec(prompt)
   const reverse = /reverse order|newest first|last to first/.test(t)
-  return { target, aspect, calm, energetic, noMusic, noTrans, look, title: titleM ? titleM[1].trim() : null, reverse }
+  return {
+    target,
+    aspect,
+    calm,
+    energetic,
+    noMusic,
+    noTrans,
+    look,
+    title: titleM ? titleM[1].trim() : null,
+    reverse,
+  }
 }
 
 /** A plan made by rules alone: the files in the order given, each clip trimmed to its share of the length,
@@ -79,32 +114,51 @@ export function readPrompt(prompt: string) {
 export function rulePlan(files: MontageFile[], prompt: string): MontagePlan {
   const r = readPrompt(prompt)
   const list = r.reverse ? [...files].reverse() : files
-  const videos = list.filter(f => f.kind === 'video'), photos = list.filter(f => f.kind === 'photo')
+  const videos = list.filter(f => f.kind === 'video'),
+    photos = list.filter(f => f.kind === 'photo')
   const photoMs = r.calm ? 4000 : r.energetic ? 2200 : 3000
   const natural = videos.reduce((a, f) => a + f.dur, 0) + photos.length * photoMs
-  const target = r.target ?? Math.min(natural, Math.max(15000, Math.min(90000, list.length * (r.energetic ? 2500 : 4000))))
+  const target =
+    r.target ?? Math.min(natural, Math.max(15000, Math.min(90000, list.length * (r.energetic ? 2500 : 4000))))
   // photos keep their time (scaled a little if the target is tight); clips share what is left, in proportion to their length
-  const photoEach = clamp(photos.length ? Math.min(photoMs, (target * 0.6) / photos.length) : photoMs, 1200, 6000)
+  const photoEach = clamp(
+    photos.length ? Math.min(photoMs, (target * 0.6) / photos.length) : photoMs,
+    1200,
+    6000,
+  )
   const forVideo = Math.max(videos.length * 1500, target - photoEach * photos.length)
   const vTotal = videos.reduce((a, f) => a + f.dur, 0) || 1
   let k = 0
   const pieces: Piece[] = list.map(f => {
-    if (f.kind === 'photo') return { file: f.id, s: 0, e: Math.round(photoEach), motion: (['in', 'out', 'left', 'right'] as Motion[])[k++ % 4], audio: false }
+    if (f.kind === 'photo')
+      return {
+        file: f.id,
+        s: 0,
+        e: Math.round(photoEach),
+        motion: (['in', 'out', 'left', 'right'] as Motion[])[k++ % 4],
+        audio: false,
+      }
     const len = clamp(Math.round(forVideo * (f.dur / vTotal)), Math.min(f.dur, 1500), f.dur)
     const s = bestStart(f, len)
     return { file: f.id, s, e: s + len, motion: 'none', audio: f.hasAudio && f.speech > 0.45 }
   })
   const talking = pieces.some(p => p.audio)
   return {
-    title: r.title, aspect: r.aspect ?? guessAspect(files), pieces,
-    transition: r.noTrans ? null : r.energetic ? 'zoom' : r.calm ? 'dissolve' : 'dissolve', transMs: r.calm ? 800 : r.energetic ? 300 : null,
-    look: r.look, music: r.noMusic ? null : r.calm ? 'ambient' : 'lofi', musicVol: talking ? 0.35 : 0.7,
-    captions: talking, summary: '',
+    title: r.title,
+    aspect: r.aspect ?? guessAspect(files),
+    pieces,
+    transition: r.noTrans ? null : r.energetic ? 'zoom' : r.calm ? 'dissolve' : 'dissolve',
+    transMs: r.calm ? 800 : r.energetic ? 300 : null,
+    look: r.look,
+    music: r.noMusic ? null : r.calm ? 'ambient' : 'lofi',
+    musicVol: talking ? 0.35 : 0.7,
+    captions: talking,
+    summary: '',
   }
 }
 
 /** Where to start a trimmed window in a clip: just after the first shot change that leaves room, else a third of the way in. */
-function bestStart(f: MontageFile, len: number) {
+export function bestStart(f: MontageFile, len: number) {
   if (len >= f.dur) return 0
   const room = f.dur - len
   const sc = f.scenes.find(t => t > 300 && t <= room)
@@ -112,8 +166,13 @@ function bestStart(f: MontageFile, len: number) {
 }
 /** Most of the pieces are portrait: make a vertical video; mostly square: square; else landscape. */
 export function guessAspect(files: MontageFile[]): Aspect {
-  let tall = 0, sq = 0
-  for (const f of files) { const r = f.w / (f.h || 1); if (r < 0.85) tall++; else if (r < 1.15) sq++ }
+  let tall = 0,
+    sq = 0
+  for (const f of files) {
+    const r = f.w / (f.h || 1)
+    if (r < 0.85) tall++
+    else if (r < 1.15) sq++
+  }
   return tall > files.length / 2 ? '9:16' : sq > files.length / 2 ? '1:1' : '16:9'
 }
 
@@ -125,36 +184,72 @@ export function cleanPlan(raw: any, files: MontageFile[], prompt: string): Monta
   const byId = new Map(files.map(f => [f.id, f]))
   const pieces: Piece[] = []
   for (const x of Array.isArray(raw.pieces) ? raw.pieces : []) {
-    const f = byId.get(String(x?.file)); if (!f) continue
+    const f = byId.get(String(x?.file))
+    if (!f) continue
     if (f.kind === 'photo') {
       const d = clamp(Math.round(Number(x.dur ?? x.e ?? 3000)) || 3000, 1000, 8000)
-      pieces.push({ file: f.id, s: 0, e: d, motion: MOTIONS.includes(x.motion) ? x.motion : 'in', audio: false, ...(cap(x.caption) ? { caption: cap(x.caption) } : {}) })
+      pieces.push({
+        file: f.id,
+        s: 0,
+        e: d,
+        motion: MOTIONS.includes(x.motion) ? x.motion : 'in',
+        audio: false,
+        ...(cap(x.caption) ? { caption: cap(x.caption) } : {}),
+      })
     } else {
-      let s = clamp(Math.round(Number(x.s) || 0), 0, Math.max(0, f.dur - 500)), e = clamp(Math.round(Number(x.e) || f.dur), s + 500, f.dur)
-      if (e - s < 500) { s = 0; e = f.dur }
-      pieces.push({ file: f.id, s, e, motion: 'none', audio: x.audio === undefined ? f.hasAudio && f.speech > 0.45 : !!x.audio && f.hasAudio, ...(cap(x.caption) ? { caption: cap(x.caption) } : {}) })
+      let s = clamp(Math.round(Number(x.s) || 0), 0, Math.max(0, f.dur - 500)),
+        e = clamp(Math.round(Number(x.e) || f.dur), s + 500, f.dur)
+      if (e - s < 500) {
+        s = 0
+        e = f.dur
+      }
+      pieces.push({
+        file: f.id,
+        s,
+        e,
+        motion: 'none',
+        audio: x.audio === undefined ? f.hasAudio && f.speech > 0.45 : !!x.audio && f.hasAudio,
+        ...(cap(x.caption) ? { caption: cap(x.caption) } : {}),
+      })
     }
   }
   if (!pieces.length) return base
-  const tr = raw.transition === null || raw.transition === 'none' ? null : TRANSITION_IDS.includes(raw.transition) ? raw.transition : base.transition
+  const tr =
+    raw.transition === null || raw.transition === 'none'
+      ? null
+      : TRANSITION_IDS.includes(raw.transition)
+        ? raw.transition
+        : base.transition
   const asp = (['16:9', '9:16', '1:1'] as Aspect[]).includes(raw.aspect) ? raw.aspect : base.aspect
   return {
     title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().slice(0, 80) : base.title,
-    aspect: readPrompt(prompt).aspect ?? asp, pieces, transition: tr,
+    aspect: readPrompt(prompt).aspect ?? asp,
+    pieces,
+    transition: tr,
     transMs: Number.isFinite(raw.transMs) ? clamp(raw.transMs, 150, 2000) : base.transMs,
-    look: raw.look === null || raw.look === 'natural' ? null : LOOK_IDS.includes(raw.look) ? raw.look : base.look,
-    music: raw.music === null || raw.music === 'none' ? null : raw.music === 'lofi' || raw.music === 'ambient' ? raw.music : base.music,
+    look:
+      raw.look === null || raw.look === 'natural' ? null : LOOK_IDS.includes(raw.look) ? raw.look : base.look,
+    music:
+      raw.music === null || raw.music === 'none'
+        ? null
+        : raw.music === 'lofi' || raw.music === 'ambient'
+          ? raw.music
+          : base.music,
     musicVol: Number.isFinite(raw.musicVol) ? clamp(raw.musicVol, 0, 1) : base.musicVol,
     captions: typeof raw.captions === 'boolean' ? raw.captions : pieces.some(p => p.audio),
     summary: typeof raw.summary === 'string' ? raw.summary.slice(0, 400) : '',
   }
 }
-const cap = (v: unknown) => typeof v === 'string' && v.trim() ? v.trim().slice(0, 80) : ''
+const cap = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 80) : '')
 
 /** Where each piece starts in the joined video, and where the last one ends. */
 export function pieceStarts(plan: MontagePlan) {
-  const out: number[] = []; let acc = 0
-  for (const p of plan.pieces) { out.push(acc); acc += pieceDur(p) }
+  const out: number[] = []
+  let acc = 0
+  for (const p of plan.pieces) {
+    out.push(acc)
+    acc += pieceDur(p)
+  }
   return { starts: out, total: acc }
 }
 
@@ -165,28 +260,81 @@ export function montageOps(plan: MontagePlan, runId: string, starts: number[], t
   const op = (o: any) => ops.push({ author: 'agent', runId, ...o } as NewOp)
   for (const at of starts.slice(1)) op({ type: 'split', label: 'Montage: a clip per piece', p: { at } })
   if (plan.transition) {
-    if (plan.transMs) op({ type: 'setTransitionLength', label: 'Montage: transition length', p: { ms: plan.transMs } })
-    for (const at of starts.slice(1)) op({ type: 'setTransition', label: `Montage: ${plan.transition} between pieces`, p: { at, kind: plan.transition } })
+    if (plan.transMs)
+      op({ type: 'setTransitionLength', label: 'Montage: transition length', p: { ms: plan.transMs } })
+    for (const at of starts.slice(1))
+      op({
+        type: 'setTransition',
+        label: `Montage: ${plan.transition} between pieces`,
+        p: { at, kind: plan.transition },
+      })
   }
   if (plan.look) op({ type: 'setLook', label: `Montage: ${plan.look} colour`, p: { look: plan.look } })
-  if (plan.music) op({ type: 'setAudio', label: `Montage: ${plan.music} music`, p: { music: plan.music, musicVol: plan.musicVol } })
-  op({ type: 'captionsOn', label: plan.captions ? 'Montage: captions on' : 'Montage: no speech captions', p: { on: plan.captions } })
-  if (plan.title) op({ type: 'addText', label: 'Montage: title', p: { id: 'mt_title', kind: 'title', text: plan.title, at: 0, dur: Math.min(3500, Math.max(1500, (starts[1] ?? total) - 200)) } })
-  const same = (a: string, b: string) => a.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ') === b.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')
+  if (plan.music)
+    op({
+      type: 'setAudio',
+      label: `Montage: ${plan.music} music`,
+      p: { music: plan.music, musicVol: plan.musicVol },
+    })
+  op({
+    type: 'captionsOn',
+    label: plan.captions ? 'Montage: captions on' : 'Montage: no speech captions',
+    p: { on: plan.captions },
+  })
+  if (plan.title)
+    op({
+      type: 'addText',
+      label: 'Montage: title',
+      p: {
+        id: 'mt_title',
+        kind: 'title',
+        text: plan.title,
+        at: 0,
+        dur: Math.min(3500, Math.max(1500, (starts[1] ?? total) - 200)),
+      },
+    })
+  const same = (a: string, b: string) =>
+    a
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ') ===
+    b
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
   plan.pieces.forEach((p, k) => {
     // the AI sometimes repeats the title as the first caption: it's on screen already
     if (!p.caption || (plan.title && same(p.caption, plan.title))) return
     const d = pieceDur(p)
-    op({ type: 'addText', label: 'Montage: caption on screen', p: { id: `mt_cap${k}`, kind: 'callout', text: p.caption, at: starts[k] + Math.min(300, d / 4), dur: Math.max(800, Math.min(d - 300, 4000)) } })
+    op({
+      type: 'addText',
+      label: 'Montage: caption on screen',
+      p: {
+        id: `mt_cap${k}`,
+        kind: 'callout',
+        text: p.caption,
+        at: starts[k] + Math.min(300, d / 4),
+        dur: Math.max(800, Math.min(d - 300, 4000)),
+      },
+    })
   })
   return ops
 }
 
 /** The prompt the AI plans with: the creator's words and what is in each file. */
 export function planPrompt(files: MontageFile[], prompt: string) {
-  const lines = files.map((f, i) => f.kind === 'photo'
-    ? `${i + 1}. id ${f.id}: PHOTO "${f.name}", ${f.w}x${f.h}${f.desc.length ? `. Shows: ${f.desc[0]}` : ''}`
-    : `${i + 1}. id ${f.id}: VIDEO "${f.name}", ${(f.dur / 1000).toFixed(1)} s, ${f.w}x${f.h}, ${f.hasAudio ? (f.speech > 0.45 ? 'someone talking' : 'background sound') : 'no sound'}${f.scenes.length ? `, shot changes at ${f.scenes.slice(0, 8).map(t => (t / 1000).toFixed(1) + ' s').join(', ')}` : ''}${f.desc.length ? `. Shows: ${f.desc.map((d, k) => `[${k}] ${d}`).join(' ')}` : ''}`)
+  const lines = files.map((f, i) =>
+    f.kind === 'photo'
+      ? `${i + 1}. id ${f.id}: PHOTO "${f.name}", ${f.w}x${f.h}${f.desc.length ? `. Shows: ${f.desc[0]}` : ''}`
+      : `${i + 1}. id ${f.id}: VIDEO "${f.name}", ${(f.dur / 1000).toFixed(1)} s, ${f.w}x${f.h}, ${f.hasAudio ? (f.speech > 0.45 ? 'someone talking' : 'background sound') : 'no sound'}${
+          f.scenes.length
+            ? `, shot changes at ${f.scenes
+                .slice(0, 8)
+                .map(t => (t / 1000).toFixed(1) + ' s')
+                .join(', ')}`
+            : ''
+        }${f.desc.length ? `. Shows: ${f.desc.map((d, k) => `[${k}] ${d}`).join(' ')}` : ''}`,
+  )
   return `The creator uploaded ${files.length} files, in this order:\n${lines.join('\n')}\n\nWhat they want: ${prompt.trim() || '(nothing specific: make a good short video from these)'}`
 }
 

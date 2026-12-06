@@ -5,7 +5,8 @@ import { focusFor, motionFocus } from '../reframe'
 // a bright square that moves around in the right quarter of the frame
 function frames(n: number, w: number, h: number, x0: number) {
   return Array.from({ length: n }, (_, f) => {
-    const a = new Uint8Array(w * h); const x = x0 + (f % 2) * 4
+    const a = new Uint8Array(w * h)
+    const x = x0 + (f % 2) * 4
     for (let y = 10; y < 26; y++) for (let k = x; k < x + 8; k++) a[y * w + k] = 220
     return a
   })
